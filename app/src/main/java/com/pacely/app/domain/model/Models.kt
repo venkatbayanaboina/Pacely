@@ -13,6 +13,9 @@ enum class UnitSystem { METRIC, IMPERIAL }
 
 enum class Sex { FEMALE, MALE, UNSPECIFIED }
 
+/** App appearance; SYSTEM follows the phone's dark-mode setting. */
+enum class ThemeMode { SYSTEM, LIGHT, DARK }
+
 /** A plain lat/lng pair, free of any map SDK so the domain layer stays pure Kotlin. */
 data class GeoPoint(val lat: Double, val lng: Double)
 
@@ -67,6 +70,8 @@ data class UserProfile(
     /** false = strides derived from height automatically. */
     val strideCustom: Boolean = false,
     val keepScreenOn: Boolean = false,
+    val batteryPromptDismissed: Boolean = false,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val onboardingDone: Boolean = false,
 ) {
     fun strideFor(type: ActivityType) = if (type == ActivityType.RUN) strideRunM else strideWalkM

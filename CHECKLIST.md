@@ -36,7 +36,13 @@ Work top to bottom. Tick `[x]` when done. Design references live in [docs/](docs
 - [x] 1.14 TrackingService (foreground, location|health, notification with Pause/Resume)
 - [x] 1.15 TrackingRepository (StateFlow + start/pause/resume/stop intents)
 - [ ] 1.16 Step-based distance fallback when GPS weak — implemented, **needs real-device test** (emulator has no step sensor)
-- [ ] 1.17 Crash recovery (ACTIVE workout → resume/finish) — implemented, **needs kill-mid-run test**
+- [x] 1.17 Crash recovery: sticky-restart auto-restore (active + paused), interrupted notification, Home Resume/Finish card — kill-mid-run verified on emulator (API 34)
+- [x] 1.17a Battery-optimisation exemption prompt (pre-run card + Profile row)
+- [x] 1.17c Live steps from step detector + counter fusion; "—" when unavailable
+- [x] 1.17d Workout notification: main section, chronometer, Android 16 Live Update chip
+- [x] 1.17e Appearance setting (Auto / Light / Dark), baseline-aligned units, m:ss pace
+- [ ] 1.17f Verify Live Update chip on an Android 16 phone; verify live steps on a real phone
+- [ ] 1.17b Real-device check on Xiaomi/Samsung with OEM savers on; per-OEM guide (Autostart etc.)
 - [ ] 1.18 All-day step counting with daily baseline + midnight rollover — implemented + unit-tested, **needs real-device test**
 
 ### Maps ([04-maps](docs/04-maps.md))
@@ -64,6 +70,9 @@ Work top to bottom. Tick `[x]` when done. Design references live in [docs/](docs
 - [ ] 1.36 Field test: steps (1 000), 400 m track, screen-off 30 min run, kill & resume
 - [ ] 1.37 Tested on ≥ 3 physical devices
 - [ ] 1.38 UI polish follow-ups: Baseline Profile module, 1.3× font-scale pass, release-build jank check (GPU profiler), Lottie success animation, History sparkline
+- [x] 1.39 Fix crash after long workouts: route polylines were joined with `|`, which is also a valid encoded-polyline character → decoder read past the end on Home/History/Summary. New `2:`+`,` format, crash-proof decoder, startup repair of old routes from track points (PolylineLongWalkTest)
+- [x] 1.40 Settings button on the live workout screen (units, appearance, keep-screen-on, All settings → Profile while recording continues)
+- [x] 1.41 Workout detail: 420 dp map + tap-to-expand full-screen map; Speed card (avg/max/min speed, time at top speed, stopped time, speed-over-time chart, time in speed zones) from track points (SpeedAnalysisTest); pace labelled min/km everywhere
 
 ## Phase 2 — v1.0 (launch)
 - [ ] 2.1 Auto-pause

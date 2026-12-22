@@ -21,6 +21,7 @@ class StepSensorSource @Inject constructor(
 
     val hasStepCounter get() = counter != null
     val hasStepDetector get() = detector != null
+    val hasAnyStepSensor get() = counter != null || detector != null
 
     /**
      * Total steps since boot. [maxLatencyUs] lets the hardware batch events to save battery

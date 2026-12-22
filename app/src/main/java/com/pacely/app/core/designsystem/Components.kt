@@ -313,18 +313,33 @@ fun StatTile(
         modifier.semantics(mergeDescendants = true) { contentDescription = "$label $value ${unit.orEmpty()}" },
         horizontalAlignment = align,
     ) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, style = valueStyle, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
-            if (unit != null) {
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    unit, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 4.dp),
-                )
-            }
-        }
+        ValueWithUnit(value, unit, valueStyle, MaterialTheme.typography.labelLarge)
         Spacer(Modifier.height(2.dp))
         Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, color = Pacely.colors.textTertiary)
+    }
+}
+
+/**
+ * A number with a smaller unit after it ("8:06 /km", "12 kcal"), aligned on the text
+ * baseline so different font sizes sit on the same line.
+ */
+@Composable
+fun ValueWithUnit(
+    value: String,
+    unit: String?,
+    valueStyle: TextStyle,
+    unitStyle: TextStyle = MaterialTheme.typography.bodySmall,
+    modifier: Modifier = Modifier,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface,
+) {
+    Row(modifier) {
+        Text(value, style = valueStyle, color = valueColor, maxLines = 1, modifier = Modifier.alignByBaseline())
+        if (unit != null) {
+            Text(
+                unit, style = unitStyle, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                modifier = Modifier.alignByBaseline().padding(start = 4.dp),
+            )
+        }
     }
 }
 
@@ -339,10 +354,7 @@ fun MetricChip(icon: ImageVector, value: String, label: String, tint: Color, mod
             Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))
         }
         Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
-            if (unit != null) Text(" $unit", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 3.dp), maxLines = 1)
-        }
+        ValueWithUnit(value, unit, MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"), MaterialTheme.typography.bodySmall)
         Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }
 }
@@ -501,7 +513,7 @@ fun SettingsRow(
         }
         Spacer(Modifier.width(14.dp))
         Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-        if (value != null) Text(value, style = PacelyType.numericBody, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (value != null) Text(value, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         trailing?.invoke()
         if (onClick != null && trailing == null) {
             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Pacely.colors.textTertiary)

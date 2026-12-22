@@ -7,12 +7,34 @@ import kotlin.math.roundToLong
 /** Google encoded-polyline algorithm (precision 5) + Douglas–Peucker simplification. */
 object PolylineCodec {
 
-    /** Segments are joined with '|' so pause gaps survive the round trip. */
-    fun encodeSegments(segments: List<List<GeoPoint>>): String =
-        segments.filter { it.isNotEmpty() }.joinToString("|") { encode(it) }
+    /**
+     * Encoded-polyline characters are '?'..'~' (63..126), so the segment separator and the
+     * format marker must sit outside that range. The first format joined segments with '|'
+     * (124), which also occurs inside encoded data: splitting on it cut values in half and
+     * crashed the decoder on longer routes. Current format: "2:" + segments joined by ','.
+     */
+    private const val FORMAT_V2 = "2:"
+    private const val SEPARATOR = ','
 
-    fun decodeSegments(encoded: String?): List<List<GeoPoint>> =
-        if (encoded.isNullOrEmpty()) emptyList() else encoded.split('|').map { decode(it) }
+    fun encodeSegments(segments: List<List<GeoPoint>>): String {
+        val parts = segments.filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return ""
+        return FORMAT_V2 + parts.joinToString(SEPARATOR.toString()) { encode(it) }
+    }
+
+    /** True for routes saved in the old '|'-separated format, which may decode wrongly. */
+    fun isLegacy(encoded: String?): Boolean = !encoded.isNullOrEmpty() && !encoded.startsWith(FORMAT_V2)
+
+    /** Never throws: a damaged string yields whatever could be decoded. */
+    fun decodeSegments(encoded: String?): List<List<GeoPoint>> {
+        if (encoded.isNullOrEmpty()) return emptyList()
+        val parts = if (encoded.startsWith(FORMAT_V2)) {
+            encoded.substring(FORMAT_V2.length).split(SEPARATOR)
+        } else {
+            encoded.split('|') // legacy; repaired from track points at startup
+        }
+        return parts.map { decode(it) }.filter { it.isNotEmpty() }
+    }
 
     fun encode(points: List<GeoPoint>): String {
         val sb = StringBuilder()
@@ -43,8 +65,8 @@ object PolylineCodec {
         var lat = 0L
         var lng = 0L
         while (index < encoded.length) {
-            val (dLat, i1) = decodeValue(encoded, index)
-            val (dLng, i2) = decodeValue(encoded, i1)
+            val (dLat, i1) = decodeValue(encoded, index) ?: break
+            val (dLng, i2) = decodeValue(encoded, i1) ?: break
             index = i2
             lat += dLat; lng += dLng
             out += GeoPoint(lat / 1e5, lng / 1e5)
@@ -52,13 +74,16 @@ object PolylineCodec {
         return out
     }
 
-    private fun decodeValue(s: String, start: Int): Pair<Long, Int> {
+    /** Returns null if [s] ends mid-value or holds a character outside the alphabet. */
+    private fun decodeValue(s: String, start: Int): Pair<Long, Int>? {
         var result = 0L
         var shift = 0
         var i = start
         var b: Int
         do {
+            if (i >= s.length || shift > 60) return null
             b = s[i++].code - 63
+            if (b !in 0..63) return null
             result = result or ((b and 0x1f).toLong() shl shift)
             shift += 5
         } while (b >= 0x20)

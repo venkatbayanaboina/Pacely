@@ -401,12 +401,12 @@ private fun BodyStep(vm: OnboardingViewModel) {
             GlassCard(padding = 16.dp) {
                 Text("ESTIMATED STRIDE", style = MaterialTheme.typography.labelSmall, color = Pacely.colors.textTertiary)
                 Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text("Walk ", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(Units.strideLabel(UserProfile.defaultStrideWalk(h), vm.units), style = MaterialTheme.typography.titleMedium)
+                Row {
+                    Text("Walk ", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.alignByBaseline())
+                    Text(Units.strideLabel(UserProfile.defaultStrideWalk(h), vm.units), style = MaterialTheme.typography.titleMedium, modifier = Modifier.alignByBaseline())
                     Spacer(Modifier.width(24.dp))
-                    Text("Run ", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(Units.strideLabel(UserProfile.defaultStrideRun(h), vm.units), style = MaterialTheme.typography.titleMedium)
+                    Text("Run ", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.alignByBaseline())
+                    Text(Units.strideLabel(UserProfile.defaultStrideRun(h), vm.units), style = MaterialTheme.typography.titleMedium, modifier = Modifier.alignByBaseline())
                 }
                 Spacer(Modifier.height(4.dp))
                 Text("You can fine-tune this later in Profile.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

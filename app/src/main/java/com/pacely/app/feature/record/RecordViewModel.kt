@@ -57,8 +57,21 @@ class RecordViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val tracking: TrackingRepository,
     private val location: LocationSource,
-    prefs: UserPreferencesRepository,
+    private val stepSensors: com.pacely.app.data.sensors.StepSensorSource,
+    private val prefs: UserPreferencesRepository,
 ) : ViewModel() {
+
+    /** Why steps can't be counted, or null if they can. Checked fresh each time (permission may change). */
+    fun stepsUnavailableReason(): String? = when {
+        !stepSensors.hasAnyStepSensor -> "This phone has no step sensor"
+        !com.pacely.app.core.permissions.AppPermissions.hasActivity(context) -> "Allow “Physical activity” to count steps"
+        else -> null
+    }
+
+    fun dismissBatteryPrompt() { viewModelScope.launch { prefs.dismissBatteryPrompt() } }
+    fun setUnits(u: com.pacely.app.domain.model.UnitSystem) { viewModelScope.launch { prefs.setUnits(u) } }
+    fun setThemeMode(m: com.pacely.app.domain.model.ThemeMode) { viewModelScope.launch { prefs.setThemeMode(m) } }
+    fun setKeepScreenOn(on: Boolean) { viewModelScope.launch { prefs.setKeepScreenOn(on) } }
 
     val stats: StateFlow<LiveStats> = tracking.state.map {
         LiveStats(it.status, it.activityType, it.movingTimeMs, it.distanceM, it.steps, it.currentPaceSecPerKm, it.cadenceSpm, it.calories, it.gpsAccuracyM, it.gpsMode)

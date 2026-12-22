@@ -214,16 +214,24 @@ val PacelyShapes = Shapes(
 )
 
 private val LocalExtended = staticCompositionLocalOf { LightExtended }
+private val LocalIsDark = staticCompositionLocalOf { false }
 
 /** Access with `Pacely.colors`. */
 object Pacely {
     val colors: PacelyExtendedColors
         @Composable @ReadOnlyComposable get() = LocalExtended.current
+
+    /** Whether the app is drawing its dark theme (user choice or system). Use instead of isSystemInDarkTheme(). */
+    val isDark: Boolean
+        @Composable @ReadOnlyComposable get() = LocalIsDark.current
 }
 
 @Composable
 fun PacelyTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalExtended provides if (darkTheme) DarkExtended else LightExtended) {
+    CompositionLocalProvider(
+        LocalExtended provides if (darkTheme) DarkExtended else LightExtended,
+        LocalIsDark provides darkTheme,
+    ) {
         MaterialTheme(
             colorScheme = if (darkTheme) DarkColors else LightColors,
             typography = PacelyTypography,

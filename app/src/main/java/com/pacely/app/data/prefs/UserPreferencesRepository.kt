@@ -1,5 +1,6 @@
 package com.pacely.app.data.prefs
 
+import com.pacely.app.domain.model.ThemeMode
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -34,6 +35,8 @@ class UserPreferencesRepository @Inject constructor(
         val STRIDE_WALK = floatPreferencesKey("stride_walk_m")
         val STRIDE_RUN = floatPreferencesKey("stride_run_m")
         val SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        val BATTERY_PROMPT = booleanPreferencesKey("battery_prompt_dismissed")
+        val THEME = stringPreferencesKey("theme_mode")
         val STEP_DATE = stringPreferencesKey("step_baseline_date")
         val STEP_BASE = longPreferencesKey("step_baseline")
         val STEP_LAST = longPreferencesKey("last_counter_value")
@@ -54,6 +57,8 @@ class UserPreferencesRepository @Inject constructor(
             strideRunM = p[K.STRIDE_RUN] ?: UserProfile.defaultStrideRun(height),
             strideCustom = p[K.STRIDE_WALK] != null,
             keepScreenOn = p[K.SCREEN_ON] ?: false,
+            batteryPromptDismissed = p[K.BATTERY_PROMPT] ?: false,
+            themeMode = p[K.THEME]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
             onboardingDone = p[K.ONBOARDING] ?: false,
         )
     }
@@ -91,6 +96,8 @@ class UserPreferencesRepository @Inject constructor(
     suspend fun setUnits(units: UnitSystem) = dataStore.edit { it[K.UNITS] = units.name }
     suspend fun setGoal(goal: Int) = dataStore.edit { it[K.GOAL] = goal }
     suspend fun setKeepScreenOn(on: Boolean) = dataStore.edit { it[K.SCREEN_ON] = on }
+    suspend fun setThemeMode(mode: ThemeMode) = dataStore.edit { it[K.THEME] = mode.name }
+    suspend fun dismissBatteryPrompt() = dataStore.edit { it[K.BATTERY_PROMPT] = true }
     /** Pass nulls to return to automatic (height-based) strides. */
     suspend fun setStrides(walk: Float?, run: Float?) = dataStore.edit {
         if (walk != null && run != null) { it[K.STRIDE_WALK] = walk; it[K.STRIDE_RUN] = run }

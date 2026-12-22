@@ -13,11 +13,15 @@ Code: `core/designsystem/` — `Theme.kt` (tokens), `Glass.kt` (surfaces), `Comp
 | Success / Warning / Info | Green / Amber / Blue | lighter variants | GPS pill, banners, metric icons |
 | Text | onBackground / onSurfaceVariant / `textTertiary` | — | 3-level hierarchy |
 
+Appearance: Profile → Goals & preferences → **Auto / Light / Dark** (`ThemeMode`, stored in DataStore). Use `Pacely.isDark`, never `isSystemInDarkTheme()`, so the map style and status-bar icons follow the user's choice.
+
 `surfaceTint` is transparent (no Material purple wash). Root `LocalContentColor = onBackground` so plain `Text` is correct in dark mode.
 
 ### Typography (bundled variable fonts, OFL)
 - **Space Grotesk** — display, headline, all big numbers. **Inter** — titles, body, labels.
-- Numbers always use `fontFeatureSettings = "tnum, lnum"` (tabular, so live stats don't jitter).
+- Numbers always use `fontFeatureSettings = "tnum, lnum"` (tabular, so live stats don't jitter) — but **only on numbers**: tabular spacing widens hyphens/colons in words ("On - device").
+- Value + unit pairs ("8:06 /km", "12 kcal") use `ValueWithUnit`, aligned on the text **baseline**.
+- Pace is written `m:ss /km` (e.g. `5:32 /km`), never with ′ ″ quote marks.
 - Special styles: `PacelyType.metricHero` 104 sp (live distance), `countdown` 200 sp, `numericBody`.
 - Labels for stats: UPPERCASE, letter-spaced, `textTertiary`.
 

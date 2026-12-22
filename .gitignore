@@ -13,3 +13,5 @@ captures/
 *.jks
 *.keystore
 keystore.properties
+# Built APKs handed out for testing
+dist/

@@ -1,5 +1,16 @@
 package com.pacely.app.feature.record
 
+import androidx.compose.runtime.saveable.rememberSaveable
+
+import androidx.compose.material.icons.rounded.Settings
+
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import com.pacely.app.core.designsystem.IconTile
+import com.pacely.app.core.permissions.BatteryOptimization
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import android.app.Activity
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
@@ -94,6 +105,7 @@ import com.pacely.app.feature.map.RouteMap
 fun RecordScreen(
     onFinished: (Long) -> Unit,
     onImmersiveChange: (Boolean) -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     vm: RecordViewModel = hiltViewModel(),
 ) {
     val stats by vm.stats.collectAsStateWithLifecycle()
@@ -117,7 +129,7 @@ fun RecordScreen(
         when (p) {
             0 -> PreRun(vm)
             1 -> Countdown(countdown ?: 1, onSkip = vm::startNow)
-            else -> LiveRun(vm)
+            else -> LiveRun(vm, onOpenSettings)
         }
     }
 }
@@ -130,6 +142,12 @@ private fun PreRun(vm: RecordViewModel) {
     val type by vm.type.collectAsStateWithLifecycle()
     val preview by vm.preview.collectAsStateWithLifecycle()
     val hasLocation = remember(preview) { AppPermissions.hasLocation(context) }
+    val profile by vm.profile.collectAsStateWithLifecycle()
+    var batteryExempt by remember { mutableStateOf(true) }
+    LifecycleResumeEffect(Unit) {
+        batteryExempt = BatteryOptimization.isExempt(context)
+        onPauseOrDispose { }
+    }
 
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { vm.startPreview() }
     LifecycleResumeEffect(Unit) {
@@ -165,12 +183,27 @@ private fun PreRun(vm: RecordViewModel) {
             accuracyM = preview?.accuracyM,
             modifier = Modifier.statusBarsPadding().padding(16.dp).align(Alignment.TopStart),
         )
-        // Frosted sheet (tint-only: a GL map can't be backdrop-blurred).
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = bottomNavClearance())
+                .padding(start = 16.dp, end = 16.dp, bottom = bottomNavClearance()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+        AnimatedVisibility(
+            visible = !batteryExempt && !profile.batteryPromptDismissed,
+            enter = fadeIn(tween(Motion.STANDARD)) + expandVertically(tween(Motion.STANDARD)),
+            exit = fadeOut(tween(Motion.FAST)) + shrinkVertically(tween(Motion.STANDARD)),
+        ) {
+            BatteryPromptCard(
+                onAllow = { BatteryOptimization.request(context) },
+                onDismiss = vm::dismissBatteryPrompt,
+            )
+        }
+        // Frosted sheet (tint-only: a GL map can't be backdrop-blurred).
+        Column(
+            Modifier
+                .fillMaxWidth()
                 .glass(RoundedCornerShape(Radius.xl), strong = true, elevation = 20.dp)
                 .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -193,6 +226,35 @@ private fun PreRun(vm: RecordViewModel) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+        }
+    }
+}
+
+@Composable
+private fun BatteryPromptCard(onAllow: () -> Unit, onDismiss: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .glass(RoundedCornerShape(Radius.lg), strong = true, elevation = 12.dp)
+            .padding(start = 16.dp, top = 14.dp, bottom = 10.dp, end = 8.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        IconTile(Icons.Rounded.BatteryChargingFull, tint = Pacely.colors.warning)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Keep workouts running", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Some phones stop apps in the background to save battery. Allow Pacely so long runs aren't cut short.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onAllow) { Text("Allow", fontWeight = FontWeight.SemiBold) }
+                TextButton(onClick = onDismiss) {
+                    Text("Not now", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
     }
 }
@@ -226,13 +288,20 @@ private fun Countdown(value: Int, onSkip: () -> Unit) {
 // ───────────────────────────────────────────── live ─────────────────────────────────────────────
 
 @Composable
-private fun LiveRun(vm: RecordViewModel) {
+private fun LiveRun(vm: RecordViewModel, onOpenSettings: () -> Unit) {
     val stats by vm.stats.collectAsStateWithLifecycle()
     val profile by vm.profile.collectAsStateWithLifecycle()
     val locked by vm.locked.collectAsStateWithLifecycle()
     val pager = rememberPagerState { 2 }
     val units = profile.units
     val paused = stats.status == TrackingStatus.PAUSED
+    var stepsNote by remember { mutableStateOf<String?>(null) }
+    LifecycleResumeEffect(Unit) {
+        stepsNote = vm.stepsUnavailableReason()
+        onPauseOrDispose { }
+    }
+
+    var showSettings by rememberSaveable { mutableStateOf(false) }
 
     KeepScreenOn(profile.keepScreenOn)
     BackHandler(enabled = true) { /* stay on the live screen; Finish ends the workout */ }
@@ -244,6 +313,16 @@ private fun LiveRun(vm: RecordViewModel) {
                 Spacer(Modifier.width(8.dp))
                 GpsPill(stats.gpsMode, stats.gpsAccuracyM)
                 Spacer(Modifier.weight(1f))
+                AnimatedVisibility(!locked, enter = fadeIn(), exit = fadeOut()) {
+                    Box(
+                        Modifier.padding(end = 8.dp).size(44.dp).glass(CircleShape, elevation = 0.dp).clip(CircleShape)
+                            .clickable { showSettings = true }
+                            .semantics { contentDescription = "Workout settings" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.Settings, null, tint = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
                 Box(
                     Modifier.size(44.dp).glass(CircleShape, elevation = 0.dp).clip(CircleShape)
                         .clickable { vm.toggleLock() }
@@ -274,7 +353,7 @@ private fun LiveRun(vm: RecordViewModel) {
                 userScrollEnabled = !locked,
                 beyondViewportPageCount = 1, // keep the MapView alive — no re-inflate on swipe
             ) { page ->
-                if (page == 0) LiveStatsPage(stats, units) else LiveMapPage(vm, stats, units)
+                if (page == 0) LiveStatsPage(stats, units, stepsNote) else LiveMapPage(vm, stats, units)
             }
             PageDots(2, pager.currentPage, Modifier.align(Alignment.CenterHorizontally).padding(vertical = 10.dp))
 
@@ -304,6 +383,17 @@ private fun LiveRun(vm: RecordViewModel) {
                 }
             }
         }
+    }
+
+    if (showSettings && !locked) {
+        LiveSettingsSheet(
+            profile = profile,
+            onUnits = vm::setUnits,
+            onTheme = vm::setThemeMode,
+            onKeepScreenOn = vm::setKeepScreenOn,
+            onOpenAllSettings = { showSettings = false; onOpenSettings() },
+            onDismiss = { showSettings = false },
+        )
     }
 }
 
@@ -345,7 +435,7 @@ private fun UnlockPill(onUnlock: () -> Unit) {
 
 /** Solid (no glass) — must stay readable in direct sunlight. */
 @Composable
-private fun LiveStatsPage(s: LiveStats, units: UnitSystem) {
+private fun LiveStatsPage(s: LiveStats, units: UnitSystem, stepsNote: String?) {
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp), verticalArrangement = Arrangement.Center) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(Formatters.distanceValue(s.distanceM, units), style = PacelyType.metricHero, color = MaterialTheme.colorScheme.onSurface)
@@ -357,7 +447,7 @@ private fun LiveStatsPage(s: LiveStats, units: UnitSystem) {
         Spacer(Modifier.height(36.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             StatTile("Time", Formatters.duration(s.movingTimeMs), valueStyle = MaterialTheme.typography.displaySmall)
-            StatTile("Pace /${Formatters.distanceUnit(units)}", Formatters.pace(s.paceSecPerKm, units), valueStyle = MaterialTheme.typography.displaySmall)
+            StatTile("Pace · min/${Formatters.distanceUnit(units)}", Formatters.pace(s.paceSecPerKm, units), valueStyle = MaterialTheme.typography.displaySmall)
         }
         Spacer(Modifier.height(28.dp))
         Row(
@@ -365,9 +455,16 @@ private fun LiveStatsPage(s: LiveStats, units: UnitSystem) {
                 .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f)).padding(vertical = 18.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
-            StatTile("Steps", Formatters.steps(s.steps), valueStyle = MaterialTheme.typography.headlineMedium)
-            StatTile("Cadence", "${s.cadenceSpm}", unit = "spm", valueStyle = MaterialTheme.typography.headlineMedium)
+            StatTile("Steps", if (stepsNote != null) "—" else Formatters.steps(s.steps), valueStyle = MaterialTheme.typography.headlineMedium)
+            StatTile("Cadence", if (stepsNote != null) "—" else "${s.cadenceSpm}", unit = if (stepsNote != null) null else "spm", valueStyle = MaterialTheme.typography.headlineMedium)
             StatTile("Calories", "${s.calories}", unit = "kcal", valueStyle = MaterialTheme.typography.headlineMedium)
+        }
+        if (stepsNote != null) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                stepsNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
         }
     }
 }
@@ -393,7 +490,7 @@ private fun LiveMapPage(vm: RecordViewModel, s: LiveStats, units: UnitSystem) {
         ) {
             StatTile("Distance", Formatters.distanceValue(s.distanceM, units), unit = Formatters.distanceUnit(units))
             StatTile("Time", Formatters.duration(s.movingTimeMs))
-            StatTile("Pace", Formatters.pace(s.paceSecPerKm, units))
+            StatTile("Pace", Formatters.pace(s.paceSecPerKm, units), unit = Formatters.paceUnit(units))
         }
     }
 }

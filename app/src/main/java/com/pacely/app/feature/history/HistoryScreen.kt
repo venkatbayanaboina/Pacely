@@ -55,6 +55,7 @@ import com.pacely.app.core.designsystem.Radius
 import com.pacely.app.core.designsystem.RouteThumbnail
 import com.pacely.app.core.designsystem.SectionLabel
 import com.pacely.app.core.designsystem.Spacing
+import com.pacely.app.core.designsystem.ValueWithUnit
 import com.pacely.app.core.designsystem.bottomNavClearance
 import com.pacely.app.core.designsystem.StatTile
 import com.pacely.app.core.util.Formatters
@@ -252,7 +253,7 @@ private fun WorkoutRow(card: WorkoutCard, units: UnitSystem, onClick: () -> Unit
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     MiniStat(Formatters.distanceValue(w.distanceM, units), Formatters.distanceUnit(units))
                     MiniStat(Formatters.duration(w.movingTimeMs), null)
-                    MiniStat(Formatters.pace(w.avgPaceSecPerKm, units), "/${Formatters.distanceUnit(units)}")
+                    MiniStat(Formatters.pace(w.avgPaceSecPerKm, units), Formatters.paceUnit(units))
                 }
             }
         }
@@ -261,8 +262,5 @@ private fun WorkoutRow(card: WorkoutCard, units: UnitSystem, onClick: () -> Unit
 
 @Composable
 private fun MiniStat(value: String, unit: String?) {
-    Row(verticalAlignment = Alignment.Bottom) {
-        Text(value, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
-        if (unit != null) Text(" $unit", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+    ValueWithUnit(value, unit, MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum, lnum"))
 }

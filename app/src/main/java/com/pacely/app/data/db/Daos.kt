@@ -42,12 +42,20 @@ interface WorkoutDao {
     @Query("DELETE FROM workouts WHERE id = :id")
     suspend fun hardDelete(id: Long)
 
+    @Query("SELECT id, polyline FROM workouts WHERE polyline IS NOT NULL AND polyline != '' AND polyline NOT LIKE '2:%'")
+    suspend fun getLegacyPolylines(): List<WorkoutPolyline>
+
+    @Query("UPDATE workouts SET polyline = :polyline WHERE id = :id")
+    suspend fun setPolyline(id: Long, polyline: String?)
+
     @Query("SELECT COUNT(*) FROM workouts WHERE status = 'COMPLETED' AND deleted = 0")
     fun observeCount(): Flow<Int>
 
     @Query("SELECT COALESCE(SUM(distanceM), 0) FROM workouts WHERE status = 'COMPLETED' AND deleted = 0")
     fun observeTotalDistance(): Flow<Double>
 }
+
+data class WorkoutPolyline(val id: Long, val polyline: String?)
 
 @Dao
 interface TrackPointDao {

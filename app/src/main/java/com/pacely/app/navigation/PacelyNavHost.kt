@@ -1,5 +1,10 @@
 package com.pacely.app.navigation
 
+import com.pacely.app.core.designsystem.Pacely
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -40,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -95,12 +101,25 @@ private val tabs = listOf(
 private val tabRoutes = setOf(Routes.HOME, Routes.RECORD, Routes.HISTORY, Routes.PROFILE)
 
 @Composable
-fun PacelyNavHost(workoutLive: Boolean = false, nav: NavHostController = rememberNavController()) {
+fun PacelyNavHost(
+    workoutLive: Boolean = false,
+    consumeLiveRedirect: () -> Boolean = { false },
+    nav: NavHostController = rememberNavController(),
+) {
     val backStack by nav.currentBackStackEntryAsState()
     val current = backStack?.destination?.route
     var recordImmersive by remember { mutableStateOf(false) }
     val showBar = current in tabRoutes && !(current == Routes.RECORD && (workoutLive || recordImmersive))
     val haze = rememberHazeState()
+    // Workout in progress at launch / notification tap → show it.
+    LaunchedEffect(workoutLive, current) {
+        if (workoutLive && current != null && consumeLiveRedirect() && current != Routes.RECORD && current != Routes.SUMMARY) {
+            nav.navigate(Routes.RECORD) {
+                popUpTo(Routes.HOME)
+                launchSingleTop = true
+            }
+        }
+    }
 
     CompositionLocalProvider(LocalHazeState provides haze) {
         Box(Modifier.fillMaxSize()) {
@@ -133,6 +152,7 @@ fun PacelyNavHost(workoutLive: Boolean = false, nav: NavHostController = remembe
                         RecordScreen(
                             onFinished = { id -> nav.navigate(Routes.summary(id, isNew = true)) { popUpTo(Routes.HOME) } },
                             onImmersiveChange = { recordImmersive = it },
+                            onOpenSettings = { nav.navigateTab(Routes.PROFILE) },
                         )
                     }
                     composable(Routes.HISTORY) {
@@ -154,6 +174,18 @@ fun PacelyNavHost(workoutLive: Boolean = false, nav: NavHostController = remembe
                 }
             }
 
+            // Fade behind the status bar so scrolled content doesn't collide with the clock/icons.
+            // (Record draws its own scrim over the map.)
+            if (current != Routes.RECORD) {
+                val top = Pacely.colors.bgTop
+                androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth()) {
+                    Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(top.copy(alpha = 0.96f)))
+                    Box(
+                        Modifier.fillMaxWidth().height(20.dp)
+                            .background(Brush.verticalGradient(listOf(top.copy(alpha = 0.96f), Color.Transparent))),
+                    )
+                }
+            }
             AnimatedVisibility(
                 showBar,
                 enter = slideInVertically(tween(Motion.EMPHASIZED, easing = Motion.EmphasizedDecelerate)) { it } + fadeIn(),

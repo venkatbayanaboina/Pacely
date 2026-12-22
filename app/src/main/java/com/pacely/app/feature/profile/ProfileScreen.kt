@@ -1,5 +1,8 @@
 package com.pacely.app.feature.profile
 
+import com.pacely.app.domain.model.ThemeMode
+import com.pacely.app.core.permissions.BatteryOptimization
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -96,6 +99,7 @@ class ProfileViewModel @Inject constructor(
     fun setHeight(v: Float) = viewModelScope.launch { prefs.setHeight(v) }
     fun setWeight(v: Float) = viewModelScope.launch { prefs.setWeight(v) }
     fun setUnits(u: UnitSystem) = viewModelScope.launch { prefs.setUnits(u) }
+    fun setThemeMode(m: ThemeMode) = viewModelScope.launch { prefs.setThemeMode(m) }
     fun setGoal(g: Int) = viewModelScope.launch { prefs.setGoal(g) }
     fun setKeepScreenOn(on: Boolean) = viewModelScope.launch { prefs.setKeepScreenOn(on) }
     fun setStrides(walk: Float?, run: Float?) = viewModelScope.launch { prefs.setStrides(walk, run) }
@@ -107,6 +111,12 @@ private enum class Sheet { NAME, YEAR, SEX, HEIGHT, WEIGHT, STRIDE, GOAL }
 fun ProfileScreen(vm: ProfileViewModel = hiltViewModel()) {
     val s by vm.state.collectAsStateWithLifecycle()
     val p = s.profile
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var batteryExempt by remember { mutableStateOf(true) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        batteryExempt = BatteryOptimization.isExempt(context)
+        onPauseOrDispose { }
+    }
     var sheet by rememberSaveable { mutableStateOf<Sheet?>(null) }
     val switchColors = SwitchDefaults.colors(checkedTrackColor = PacelyColors.Ember, checkedThumbColor = Color.White)
 
@@ -173,10 +183,42 @@ fun ProfileScreen(vm: ProfileViewModel = hiltViewModel()) {
                 )
             }
             Divider()
+            Column(Modifier.padding(horizontal = 4.dp, vertical = 10.dp)) {
+                Text("Appearance", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(bottom = 10.dp))
+                SegmentedToggle(
+                    listOf(ThemeMode.SYSTEM, ThemeMode.LIGHT, ThemeMode.DARK), p.themeMode, { vm.setThemeMode(it) },
+                    label = {
+                        when (it) {
+                            ThemeMode.SYSTEM -> "Auto"
+                            ThemeMode.LIGHT -> "Light"
+                            ThemeMode.DARK -> "Dark"
+                        }
+                    },
+                    height = 44.dp,
+                )
+            }
+            Divider()
             SettingsRow(
                 Icons.Rounded.LightMode, "Keep screen on while recording", tint = Pacely.colors.warning,
                 trailing = { Switch(p.keepScreenOn, vm::setKeepScreenOn, colors = switchColors) },
             )
+            Divider()
+            SettingsRow(
+                Icons.Rounded.BatteryChargingFull, "Background tracking",
+                value = if (batteryExempt) "Allowed" else "Restricted",
+                tint = if (batteryExempt) Pacely.colors.success else Pacely.colors.warning,
+                onClick = {
+                    if (batteryExempt) BatteryOptimization.openSettings(context) else BatteryOptimization.request(context)
+                },
+            )
+            if (!batteryExempt) {
+                Text(
+                    "Battery saving may stop a workout when the screen is off. Tap to allow Pacely to keep running.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 60.dp, end = 12.dp, bottom = 8.dp),
+                )
+            }
         }
 
         SectionLabel("About")

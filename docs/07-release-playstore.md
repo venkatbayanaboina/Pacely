@@ -12,7 +12,8 @@
 | `FOREGROUND_SERVICE_HEALTH` | FGS type health (Android 14+) | normal |
 | `HIGH_SAMPLING_RATE_SENSORS` | Accelerometer fallback at >200 Hz (only if needed) | normal |
 | `WAKE_LOCK` | Keep CPU during tracking (used by FGS/WorkManager) | normal |
-| `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | OEM killers (optional, justify) | Settings |
+| `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | One-tap exemption so Doze/OEM savers don't stop a workout (asked from pre-run card / Profile) | system dialog |
+| `POST_PROMOTED_NOTIFICATIONS` | Android 16 Live Update for the workout notification | normal |
 | `INTERNET`, `ACCESS_NETWORK_STATE` | Map tiles | normal |
 | Health Connect permissions | Phase 2 | Settings → Health Connect |
 
@@ -30,6 +31,7 @@
 ## 3. Play Console declarations
 - **Health apps declaration** (App content → Health apps): category Fitness.
 - **Foreground service permissions declaration**: for `location` and `health` types — short description + video (screen recording: start workout → screen off → notification shows live tracking).
+- **Battery optimisation exemption**: Play restricts `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`. Justification: "Core feature is recording workouts with GPS while the screen is off; Doze/OEM battery savers stop the tracking foreground service mid-workout." Asked only after explaining why, never at launch, and the user can decline. If review rejects it, switch `BatteryOptimization.request` to the settings list (no permission needed).
 - **Health Connect** declaration (Phase 2) listing each data type and why.
 - Content rating questionnaire (IARC) → Everyone.
 - Target audience: 13+ (avoid "Designed for Families" complexity).

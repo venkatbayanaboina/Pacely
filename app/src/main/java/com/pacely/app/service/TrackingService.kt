@@ -79,6 +79,10 @@ class TrackingService : LifecycleService() {
     private var stepsTotal = 0
     private var stepBaseline: Long? = null
     private var stepsAtBaseline = 0
+    /** Steps seen by the step *detector* since collection (re)started — instant, per step. */
+    private var detectorSteps = 0
+    /** Steps from the step *counter* since collection (re)started — authoritative but often batched. */
+    private var counterSteps = 0
     private var calories = 0.0
     private var lastGoodFixElapsed = 0L
     private var lastAccuracy: Float? = null
@@ -95,6 +99,8 @@ class TrackingService : LifecycleService() {
             ACTION_PAUSE -> lifecycleScope.launch { pause() }
             ACTION_RESUME -> lifecycleScope.launch { resume() }
             ACTION_STOP -> lifecycleScope.launch { stop() }
+            // START_STICKY restart after the system killed us: intent is null.
+            null -> handleRestart()
         }
         return START_STICKY
     }
@@ -111,20 +117,53 @@ class TrackingService : LifecycleService() {
 
         val existingId = intent.getLongExtra(EXTRA_WORKOUT_ID, -1L)
         val requestedType = intent.getStringExtra(EXTRA_TYPE)?.let { ActivityType.valueOf(it) } ?: ActivityType.RUN
+        lifecycleScope.launch { begin(existingId, requestedType, startPaused = false) }
+    }
 
+    /**
+     * The system killed the process mid-workout and restarted this sticky service.
+     * Pick the unfinished workout back up (keeping it paused if it was paused).
+     * If Android won't let us go foreground again (background-start limits), post a
+     * "tap to resume" notification instead — Home then offers Resume / Finish.
+     */
+    private fun handleRestart() {
+        if (workoutId != -1L) return
+        hasLocationPermission = granted(Manifest.permission.ACCESS_FINE_LOCATION)
         lifecycleScope.launch {
-            lock.withLock {
-                profile = prefs.current()
-                splitTracker = SplitTracker(if (profile.units == UnitSystem.IMPERIAL) 1609.344 else 1000.0)
-                if (existingId != -1L) restore(existingId) else create(requestedType)
-                gpsFilter = GpsFilter(type)
+            val w = workouts.getUnfinished()
+            if (w == null) {
+                stopSelf()
+                return@launch
+            }
+            if (!goForeground()) {
+                TrackingNotification.notifyInterrupted(this@TrackingService, w.type)
+                stopSelf()
+                return@launch
+            }
+            begin(w.id, w.type, startPaused = w.status == WorkoutStatus.PAUSED)
+        }
+    }
+
+    private suspend fun begin(existingId: Long, requestedType: ActivityType, startPaused: Boolean) {
+        lock.withLock {
+            if (workoutId != -1L) return@withLock
+            profile = prefs.current()
+            splitTracker = SplitTracker(if (profile.units == UnitSystem.IMPERIAL) 1609.344 else 1000.0)
+            if (existingId != -1L) restore(existingId) else create(requestedType)
+            gpsFilter = GpsFilter(type)
+            lastGoodFixElapsed = 0L
+            if (startPaused) {
+                activeSinceElapsed = 0L
+                publish(TrackingStatus.PAUSED)
+                snapshot(WorkoutStatus.PAUSED)
+            } else {
                 activeSinceElapsed = SystemClock.elapsedRealtime()
-                lastGoodFixElapsed = 0L
                 startCollecting()
                 startTicker()
                 publish(TrackingStatus.ACTIVE)
             }
         }
+        TrackingNotification.cancelInterrupted(this)
     }
 
     private suspend fun create(t: ActivityType) {
@@ -163,6 +202,8 @@ class TrackingService : LifecycleService() {
         stopCollecting()
         stepBaseline = null
         stepsAtBaseline = stepsTotal
+        detectorSteps = 0
+        counterSteps = 0
         rollingSpeed.clear()
 
         if (hasLocationPermission) {
@@ -175,7 +216,13 @@ class TrackingService : LifecycleService() {
                 stepSensors.stepCounter(maxLatencyUs = 0).collect { c -> lock.withLock { onStepCounter(c) } }
             }
             collectJobs += lifecycleScope.launch {
-                stepSensors.stepEvents().collect { t -> cadence.onStep(t) }
+                stepSensors.stepEvents().collect { t ->
+                    cadence.onStep(t)
+                    lock.withLock {
+                        detectorSteps++
+                        applySteps()
+                    }
+                }
             }
         }
     }
@@ -215,8 +262,18 @@ class TrackingService : LifecycleService() {
     private suspend fun onStepCounter(counter: Long) {
         steps.onCounter(counter) // keep the daily total in sync too
         val base = stepBaseline ?: run { stepBaseline = counter; return }
-        val newTotal = stepsAtBaseline + (counter - base).toInt()
+        counterSteps = (counter - base).toInt().coerceAtLeast(0)
+        applySteps()
+    }
+
+    /**
+     * Many phones batch the step counter (updates every 10–30 s, or only every N steps),
+     * so the live number follows the detector and the counter corrects it when it lands.
+     */
+    private fun applySteps() {
+        val newTotal = stepsAtBaseline + maxOf(counterSteps, detectorSteps)
         val delta = newTotal - stepsTotal
+        if (delta <= 0) return
         stepsTotal = newTotal
         // Sensor fusion: when GPS is weak, distance comes from steps × stride.
         if (delta > 0 && currentGpsMode() != GpsMode.GOOD) {
@@ -376,7 +433,7 @@ class TrackingService : LifecycleService() {
             ServiceCompat.startForeground(
                 this,
                 TrackingNotification.ID,
-                TrackingNotification.build(this, tracking.state.value),
+                TrackingNotification.build(this, tracking.state.value, profile.units),
                 types,
             )
         }.isSuccess
@@ -386,11 +443,14 @@ class TrackingService : LifecycleService() {
     private fun updateNotification(status: TrackingStatus) {
         if (Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS)) return
         val state = tracking.state.value.copy(status = status)
-        val key = "${status}_${state.movingTimeMs / 1000}_${state.distanceM.toInt()}"
+        // Timer ticks on its own (chronometer); only re-post when something visible changes.
+        val pace = state.currentPaceSecPerKm?.let { (it / 5).toInt() }
+        val key = "${status}_${(state.distanceM / 10).toInt()}_${state.steps / 10}_$pace" +
+            if (status == TrackingStatus.PAUSED) "_${state.movingTimeMs / 1000}" else ""
         if (key == lastNotifyText) return
         lastNotifyText = key
         @Suppress("MissingPermission")
-        NotificationManagerCompat.from(this).notify(TrackingNotification.ID, TrackingNotification.build(this, state))
+        NotificationManagerCompat.from(this).notify(TrackingNotification.ID, TrackingNotification.build(this, state, profile.units))
     }
 
     private fun hasActivityPermission() =

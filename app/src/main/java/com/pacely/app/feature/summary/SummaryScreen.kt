@@ -1,5 +1,19 @@
 package com.pacely.app.feature.summary
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Fullscreen
+import com.pacely.app.domain.calc.SpeedAnalysis
+import com.pacely.app.domain.calc.SpeedPoint
+import com.pacely.app.domain.calc.SpeedStats
+import kotlinx.coroutines.flow.flow
+
+import com.pacely.app.core.designsystem.ValueWithUnit
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -107,6 +121,14 @@ class SummaryViewModel @Inject constructor(
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    /** Speed analysis from the raw track points, computed once off the main thread. */
+    val speed: StateFlow<SpeedStats?> = flow {
+        val w = repo.getWorkout(id)
+        if (w == null) { emit(null); return@flow }
+        val pts = repo.getTrackPoints(id).map { SpeedPoint(it.timestamp, it.cumulativeDistanceM, it.segment) }
+        emit(SpeedAnalysis.analyze(pts, w.type, w.distanceM, w.movingTimeMs))
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     var saving by mutableStateOf(false); private set
 
     fun save(title: String, notes: String, done: () -> Unit) {
@@ -128,6 +150,8 @@ fun SummaryScreen(onDone: () -> Unit, vm: SummaryViewModel = hiltViewModel()) {
     val splits by vm.splits.collectAsStateWithLifecycle()
     val profile by vm.profile.collectAsStateWithLifecycle()
     val segments by vm.route.collectAsStateWithLifecycle()
+    val speed by vm.speed.collectAsStateWithLifecycle()
+    var fullMap by rememberSaveable { mutableStateOf(false) }
     val workout = w ?: return
     val units = profile.units
     val unit = Formatters.distanceUnit(units)
@@ -146,7 +170,8 @@ fun SummaryScreen(onDone: () -> Unit, vm: SummaryViewModel = hiltViewModel()) {
 
     // Never save silently on back: new workouts ask, edited ones ask.
     fun onBack() { if (vm.isNew || dirty) confirmLeave = true else onDone() }
-    BackHandler { onBack() }
+    BackHandler(enabled = !fullMap) { onBack() }
+    BackHandler(enabled = fullMap) { fullMap = false }
 
     GradientBackground(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
@@ -171,39 +196,62 @@ fun SummaryScreen(onDone: () -> Unit, vm: SummaryViewModel = hiltViewModel()) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Spacing.gutter)) {
                 if (segments.sumOf { it.size } >= 2) {
                     Box(
-                        Modifier.fillMaxWidth().height(260.dp).glass(RoundedCornerShape(Radius.xl), elevation = 16.dp)
+                        Modifier.fillMaxWidth().height(420.dp).glass(RoundedCornerShape(Radius.xl), elevation = 16.dp)
                             .padding(4.dp).clip(RoundedCornerShape(Radius.xl - 4.dp)),
                     ) {
+                        // Static here (so the page scrolls); tap opens the full-screen interactive map.
                         RouteMap(
                             segments = segments, cameraMode = CameraMode.FIT_ROUTE, showEndpoints = true,
+                            interactive = false,
                             modifier = Modifier.fillMaxSize(), attributionTop = 8.dp,
                         )
+                        Box(
+                            Modifier.matchParentSize().clickable(onClickLabel = "Open full-screen map") { fullMap = true },
+                        )
+                        Row(
+                            Modifier.align(Alignment.BottomEnd).padding(12.dp)
+                                .glass(CircleShape, strong = true, elevation = 0.dp).clip(CircleShape)
+                                .clickable { fullMap = true }.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Fullscreen, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Expand", style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                     Spacer(Modifier.height(Spacing.cardGap))
                 }
 
                 // Hero
                 GlassCard {
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(Formatters.distanceValue(workout.distanceM, units), style = MaterialTheme.typography.displayLarge)
-                        Spacer(Modifier.width(6.dp))
-                        Text(unit, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp))
-                    }
+                    ValueWithUnit(Formatters.distanceValue(workout.distanceM, units), unit, MaterialTheme.typography.displayLarge, MaterialTheme.typography.titleLarge)
                     Spacer(Modifier.height(16.dp))
+                    // Pace values carry "min/km" — they get the wider 2-column rows.
                     StatGrid(
                         listOfNotNull(
                             Triple("Time", Formatters.duration(workout.movingTimeMs), null),
-                            Triple("Avg pace", Formatters.pace(workout.avgPaceSecPerKm, units), "/$unit"),
+                            Triple("Avg pace", Formatters.pace(workout.avgPaceSecPerKm, units), Formatters.paceUnit(units)),
+                            workout.bestPaceSecPerKm?.let { Triple("Fastest $unit", Formatters.pace(it, units), Formatters.paceUnit(units)) },
                             workout.steps.takeIf { it > 0 }?.let { Triple("Steps", Formatters.steps(it), null) },
+                        ),
+                        columns = 2,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    StatGrid(
+                        listOfNotNull(
                             workout.avgCadence?.takeIf { it > 0 }?.let { Triple("Cadence", "$it", "spm") },
                             workout.calories.takeIf { it > 0 }?.let { Triple("Calories", "$it", "kcal") },
-                            workout.bestPaceSecPerKm?.let { Triple("Best split", Formatters.pace(it, units), "/$unit") },
                             workout.steps.takeIf { it > 0 && workout.distanceM > 0 }?.let {
                                 Triple("Stride", String.format(Locale.getDefault(), "%.2f", workout.distanceM / it), "m")
                             },
                             workout.elevationGainM.takeIf { it >= 1 }?.let { Triple("Elev. gain", "${it.toInt()}", "m") },
                         ),
                     )
+                }
+
+                speed?.let { st ->
+                    SectionLabel("Speed")
+                    GlassCard { SpeedSection(st, units) }
                 }
 
                 if (splits.isNotEmpty()) {
@@ -235,6 +283,10 @@ fun SummaryScreen(onDone: () -> Unit, vm: SummaryViewModel = hiltViewModel()) {
                 )
             }
         }
+    }
+
+    AnimatedVisibility(fullMap, enter = fadeIn() + scaleIn(initialScale = 0.96f), exit = fadeOut()) {
+        FullScreenMap(segments, workout, units, speed, onClose = { fullMap = false })
     }
 
     if (confirmDelete) {
@@ -271,16 +323,54 @@ fun SummaryScreen(onDone: () -> Unit, vm: SummaryViewModel = hiltViewModel()) {
     }
 }
 
+@Composable
+private fun FullScreenMap(
+    segments: List<List<GeoPoint>>,
+    workout: WorkoutEntity,
+    units: UnitSystem,
+    speed: SpeedStats?,
+    onClose: () -> Unit,
+) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        RouteMap(
+            segments = segments, cameraMode = CameraMode.FIT_ROUTE, showEndpoints = true,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 72.dp, bottom = 140.dp, start = 24.dp, end = 24.dp),
+            attributionTop = 72.dp,
+        )
+        Box(
+            Modifier.statusBarsPadding().padding(16.dp).size(48.dp)
+                .glass(CircleShape, strong = true, elevation = 8.dp).clip(CircleShape)
+                .clickable(onClickLabel = "Close map", onClick = onClose),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Rounded.Close, "Close map") }
+        Row(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(16.dp)
+                .glass(RoundedCornerShape(Radius.lg), strong = true, elevation = 8.dp)
+                .padding(vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            StatTile("Distance", Formatters.distanceValue(workout.distanceM, units), unit = Formatters.distanceUnit(units), valueStyle = MaterialTheme.typography.titleLarge)
+            StatTile("Time", Formatters.duration(workout.movingTimeMs), valueStyle = MaterialTheme.typography.titleLarge)
+            StatTile("Avg pace", Formatters.pace(workout.avgPaceSecPerKm, units), unit = Formatters.paceUnit(units), valueStyle = MaterialTheme.typography.titleLarge)
+            speed?.let {
+                val v = if (units == UnitSystem.IMPERIAL) it.maxKmh / 1.609344 else it.maxKmh
+                StatTile("Max speed", String.format(Locale.US, "%.1f", v), unit = if (units == UnitSystem.IMPERIAL) "mph" else "km/h", valueStyle = MaterialTheme.typography.titleLarge)
+            }
+        }
+    }
+}
+
 /** 3-column grid that only shows metrics we actually have. */
 @Composable
-private fun StatGrid(items: List<Triple<String, String, String?>>) {
+private fun StatGrid(items: List<Triple<String, String, String?>>, columns: Int = 3) {
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        items.chunked(3).forEach { row ->
+        items.chunked(columns).forEach { row ->
             Row(Modifier.fillMaxWidth()) {
                 row.forEach { (label, value, unit) ->
                     StatTile(label, value, unit = unit, modifier = Modifier.weight(1f), valueStyle = MaterialTheme.typography.headlineSmall, align = Alignment.Start)
                 }
-                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

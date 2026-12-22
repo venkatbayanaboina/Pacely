@@ -94,7 +94,11 @@ FusedLocation (1 Hz)
 - Writes points to Room **as they arrive** (crash-safe); totals are snapshotted to the Workout row every 10 s.
 - Intents: `ACTION_START(type)`, `ACTION_PAUSE`, `ACTION_RESUME`, `ACTION_STOP`.
 - On `ACTION_STOP`: finalize totals, compute encoded polyline, status = COMPLETED, `stopForeground(REMOVE)`, `stopSelf()`.
-- Process death recovery: Workout with status `ACTIVE` found on next launch → Resume / Finish prompt.
+- Process death recovery (3 layers):
+  1. **Auto-restore** — the service is `START_STICKY`; when Android restarts it with a null intent it loads the unfinished workout from Room and continues (a paused workout stays paused). The gap while dead is not counted as moving time; GPS starts a new segment.
+  2. **Interrupted notification** — if Android refuses the foreground restart (background-start limits), a high-priority "Your run was paused by the system — tap to resume or finish" notification is posted.
+  3. **Home card** — any unfinished workout while tracking is idle shows Resume / Save & finish.
+- Opening the app (or tapping the notification) while a workout is live goes straight to Record.
 
 ### TrackingState
 ```kotlin
@@ -114,6 +118,15 @@ data class TrackingState(
 )
 ```
 
+### Live step count (detector + counter fusion)
+- Many phones batch `TYPE_STEP_COUNTER` (updates every 10–30 s or every N steps), so during a workout the live number follows `TYPE_STEP_DETECTOR` (one event per step) and the counter corrects it: `steps = max(counterSteps, detectorSteps)` since the segment started.
+- No step sensor, or "Physical activity" permission denied → live screen shows "—" for steps and cadence with the reason underneath (never a misleading 0).
+
+### Workout notification
+- Channel `workout_live`, importance DEFAULT, no sound/vibration (the old LOW `tracking` channel put it in the "Silent" section; it's deleted on start).
+- System chronometer for time (ticks without re-posting); text = distance · pace · steps; re-posted only when those change.
+- Android 16+: `setRequestPromotedOngoing(true)` + `setShortCriticalText(distance)` → Live Update (top of shade, lock screen, status-bar chip). Needs `POST_PROMOTED_NOTIFICATIONS`; the user can turn Live Updates off per app.
+
 ## 5. Battery budget (target ≤ 8 %/hour during a run)
 - 1 Hz GPS only during workouts; no GPS outside workouts.
 - Step counter uses hardware batching.
@@ -121,7 +134,8 @@ data class TrackingState(
 - No wake locks except what the foreground service implicitly needs.
 
 ## 6. OEM background killing
-- Detect manufacturer (Xiaomi, Huawei, Oppo, Vivo, Samsung, OnePlus) → show a one-time guide (link to dontkillmyapp.com instructions) and a button for `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` (allowed for fitness-tracking use case; must be justified in Play listing).
+- **Implemented:** `core/permissions/BatteryOptimization.kt`. Pre-run shows a dismissible "Keep workouts running" card until the app is exempt; Allow opens the one-tap system dialog (`ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, falling back to the settings list). Profile → Goals & preferences → "Background tracking" shows Allowed/Restricted at any time.
+- **Still to do:** per-manufacturer guide for extra OEM switches the system dialog doesn't cover (Xiaomi "Autostart", Huawei "App launch", Samsung "Never sleeping apps") with links to dontkillmyapp.com.
 
 ## 7. Testing the engine
 - Domain classes (`GpsFilter`, `KalmanFilter`, `DistanceCalculator`, `SplitCalculator`, `CalorieCalculator`, `StepBaseline`) are pure Kotlin → JUnit tests with recorded GPX fixtures.

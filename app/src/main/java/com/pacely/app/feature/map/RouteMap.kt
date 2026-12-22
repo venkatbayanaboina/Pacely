@@ -3,7 +3,6 @@ package com.pacely.app.feature.map
 import android.graphics.PointF
 import android.os.Bundle
 import android.view.Gravity
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -75,7 +74,7 @@ fun RouteMap(
     attributionTop: Dp = 56.dp,
 ) {
     val context = LocalContext.current
-    val dark = isSystemInDarkTheme()
+    val dark = com.pacely.app.core.designsystem.Pacely.isDark
     val density = LocalDensity.current
     val ltr = LocalLayoutDirection.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle

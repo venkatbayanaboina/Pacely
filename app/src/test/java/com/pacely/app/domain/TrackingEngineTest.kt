@@ -120,7 +120,7 @@ class StepBaselineTest {
 class CalcTest {
     @Test fun paceFor5kIn25min() {
         assertEquals(300.0, PaceCalculator.paceSecPerKm(5000.0, 25 * 60_000L)!!, 0.01)
-        assertEquals("5'00\"", Formatters.pace(300.0))
+        assertEquals("5:00", Formatters.pace(300.0))
     }
 
     @Test fun splitsInterpolateBoundary() {

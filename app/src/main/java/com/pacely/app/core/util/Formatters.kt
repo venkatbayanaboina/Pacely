@@ -31,13 +31,27 @@ object Formatters {
         else String.format(Locale.US, "%02d:%02d", m, s)
     }
 
-    /** "5'31\"" from seconds per km; converts to per-mile for imperial. */
+    /** "5:31" (minutes:seconds per km) from seconds per km; converts to per-mile for imperial. */
     fun pace(secPerKm: Double?, units: UnitSystem = UnitSystem.METRIC): String {
-        if (secPerKm == null || secPerKm.isNaN() || secPerKm.isInfinite() || secPerKm > 3600) return "--'--\""
+        if (secPerKm == null || secPerKm.isNaN() || secPerKm.isInfinite() || secPerKm > 3600) return "–:––"
         val sec = if (units == UnitSystem.IMPERIAL) secPerKm * METERS_PER_MILE / 1000 else secPerKm
         val total = sec.roundToInt()
-        return String.format(Locale.US, "%d'%02d\"", total / 60, total % 60)
+        return String.format(Locale.US, "%d:%02d", total / 60, total % 60)
     }
+
+    /** "45s", "4m 30s", "1h 05m". */
+    fun minutesSeconds(ms: Long): String {
+        val total = (ms / 1000).coerceAtLeast(0)
+        val h = total / 3600; val m = (total % 3600) / 60; val s = total % 60
+        return when {
+            h > 0 -> String.format(Locale.US, "%dh %02dm", h, m)
+            m > 0 -> String.format(Locale.US, "%dm %02ds", m, s)
+            else -> "${s}s"
+        }
+    }
+
+    /** Pace unit, e.g. "min/km" — pace is minutes per distance unit, not metres. */
+    fun paceUnit(units: UnitSystem) = "min/${distanceUnit(units)}"
 
     fun steps(steps: Int): String = NumberFormat.getIntegerInstance().format(steps)
 

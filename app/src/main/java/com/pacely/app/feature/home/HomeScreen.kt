@@ -53,6 +53,7 @@ import com.pacely.app.core.designsystem.PacelyColors
 import com.pacely.app.core.designsystem.RouteThumbnail
 import com.pacely.app.core.designsystem.SectionLabel
 import com.pacely.app.core.designsystem.Spacing
+import com.pacely.app.core.designsystem.ValueWithUnit
 import com.pacely.app.core.designsystem.bottomNavClearance
 import com.pacely.app.core.designsystem.glass
 import com.pacely.app.core.util.Formatters
@@ -112,7 +113,9 @@ class HomeViewModel @Inject constructor(
         .flowOn(Dispatchers.Default)
 
     val state: StateFlow<HomeUiState> = combine(
-        prefs.profile, steps.observeToday(), steps.observeLastDays(7), latestWithRoute, unfinished,
+        prefs.profile, steps.observeToday(), steps.observeLastDays(7), latestWithRoute,
+        // Hide the card as soon as the service has picked the workout back up.
+        kotlinx.coroutines.flow.combine(unfinished, tracking.state) { u, t -> u.takeIf { t.status == TrackingStatus.IDLE } },
     ) { profile, today, week, (latest, route), unf ->
         HomeUiState(profile, today, week, latest, route, unf, steps.hasStepSensor, loaded = true)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
@@ -267,7 +270,7 @@ fun HomeScreen(
                         Text(Formatters.relativeDay(w.startTime), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "${Formatters.distanceValue(w.distanceM, units)} ${Formatters.distanceUnit(units)}  ·  ${Formatters.duration(w.movingTimeMs)}  ·  ${Formatters.pace(w.avgPaceSecPerKm, units)}/${Formatters.distanceUnit(units)}",
+                            "${Formatters.distanceValue(w.distanceM, units)} ${Formatters.distanceUnit(units)}  ·  ${Formatters.duration(w.movingTimeMs)}  ·  ${Formatters.pace(w.avgPaceSecPerKm, units)} ${Formatters.paceUnit(units)}",
                             style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                         )
                     }
@@ -312,10 +315,7 @@ private fun WeekBars(days: List<DailyStepsEntity>, goal: Int) {
     val total = list.sumOf { byDate[it.toString()]?.steps ?: 0 }
     val track = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
     Column {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(Formatters.steps(total), style = MaterialTheme.typography.headlineMedium)
-            Text("  steps · avg ${Formatters.steps(total / 7)}/day", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
-        }
+        ValueWithUnit(Formatters.steps(total), "steps · avg ${Formatters.steps(total / 7)}/day", MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(16.dp))
         Row(Modifier.fillMaxWidth().height(120.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
             list.forEach { d ->
