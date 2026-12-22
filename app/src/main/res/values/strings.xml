@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Pacely</string>
+    <string name="tracking_channel_name">Workout tracking</string>
+    <string name="tracking_channel_desc">Shows your live workout while recording</string>
+</resources>

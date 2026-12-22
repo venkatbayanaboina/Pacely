@@ -1,0 +1,232 @@
+package com.pacely.app.navigation
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Timeline
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.pacely.app.core.designsystem.GradientBackground
+import com.pacely.app.core.designsystem.LocalHazeState
+import com.pacely.app.core.designsystem.Motion
+import com.pacely.app.core.designsystem.PacelyColors
+import com.pacely.app.core.designsystem.glass
+import com.pacely.app.core.designsystem.pressScale
+import com.pacely.app.feature.history.HistoryScreen
+import com.pacely.app.feature.home.HomeScreen
+import com.pacely.app.feature.profile.ProfileScreen
+import com.pacely.app.feature.record.RecordScreen
+import com.pacely.app.feature.summary.SummaryScreen
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+
+object Routes {
+    const val HOME = "home"
+    const val RECORD = "record"
+    const val HISTORY = "history"
+    const val PROFILE = "profile"
+    const val SUMMARY = "summary/{id}?isNew={isNew}"
+    fun summary(id: Long, isNew: Boolean = false) = "summary/$id?isNew=$isNew"
+}
+
+private data class Tab(val route: String, val label: String, val icon: ImageVector)
+
+private val tabs = listOf(
+    Tab(Routes.HOME, "Home", Icons.Rounded.Home),
+    Tab(Routes.HISTORY, "History", Icons.Rounded.Timeline),
+    Tab(Routes.PROFILE, "Profile", Icons.Rounded.Person),
+)
+private val tabRoutes = setOf(Routes.HOME, Routes.RECORD, Routes.HISTORY, Routes.PROFILE)
+
+@Composable
+fun PacelyNavHost(workoutLive: Boolean = false, nav: NavHostController = rememberNavController()) {
+    val backStack by nav.currentBackStackEntryAsState()
+    val current = backStack?.destination?.route
+    var recordImmersive by remember { mutableStateOf(false) }
+    val showBar = current in tabRoutes && !(current == Routes.RECORD && (workoutLive || recordImmersive))
+    val haze = rememberHazeState()
+
+    CompositionLocalProvider(LocalHazeState provides haze) {
+        Box(Modifier.fillMaxSize()) {
+            GradientBackground(Modifier.fillMaxSize().hazeSource(haze)) {
+                NavHost(
+                    navController = nav,
+                    startDestination = Routes.HOME,
+                    modifier = Modifier.fillMaxSize(),
+                    // Fade-through between tabs; slide for pushed detail screens.
+                    enterTransition = {
+                        if (targetState.destination.route == Routes.SUMMARY) slideInHorizontally(tween(Motion.EMPHASIZED, easing = Motion.Standard)) { it / 3 } + fadeIn(tween(Motion.STANDARD))
+                        else fadeIn(tween(Motion.STANDARD, delayMillis = 60)) + scaleIn(tween(Motion.STANDARD, delayMillis = 60), initialScale = 0.98f)
+                    },
+                    exitTransition = { fadeOut(tween(Motion.FAST)) },
+                    popEnterTransition = { fadeIn(tween(Motion.STANDARD)) },
+                    popExitTransition = {
+                        if (initialState.destination.route == Routes.SUMMARY) slideOutHorizontally(tween(Motion.STANDARD, easing = Motion.Accelerate)) { it / 3 } + fadeOut(tween(Motion.STANDARD))
+                        else fadeOut(tween(Motion.FAST))
+                    },
+                ) {
+                    composable(Routes.HOME) {
+                        HomeScreen(
+                            onStartWorkout = { nav.navigateTab(Routes.RECORD) },
+                            onOpenWorkout = { nav.navigate(Routes.summary(it)) },
+                            onOpenSettings = { nav.navigateTab(Routes.PROFILE) },
+                            onOpenHistory = { nav.navigateTab(Routes.HISTORY) },
+                        )
+                    }
+                    composable(Routes.RECORD) {
+                        RecordScreen(
+                            onFinished = { id -> nav.navigate(Routes.summary(id, isNew = true)) { popUpTo(Routes.HOME) } },
+                            onImmersiveChange = { recordImmersive = it },
+                        )
+                    }
+                    composable(Routes.HISTORY) {
+                        HistoryScreen(
+                            onOpenWorkout = { nav.navigate(Routes.summary(it)) },
+                            onStartWorkout = { nav.navigateTab(Routes.RECORD) },
+                        )
+                    }
+                    composable(Routes.PROFILE) { ProfileScreen() }
+                    composable(
+                        Routes.SUMMARY,
+                        arguments = listOf(
+                            navArgument("id") { type = NavType.LongType },
+                            navArgument("isNew") { type = NavType.BoolType; defaultValue = false },
+                        ),
+                    ) {
+                        SummaryScreen(onDone = { nav.popBackStack() })
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                showBar,
+                enter = slideInVertically(tween(Motion.EMPHASIZED, easing = Motion.EmphasizedDecelerate)) { it } + fadeIn(),
+                exit = slideOutVertically(tween(Motion.STANDARD)) { it } + fadeOut(),
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
+                FloatingNavBar(
+                    current = current,
+                    // A GL map can't be sampled for blur → frosted tint on Record.
+                    blur = current != Routes.RECORD,
+                    onTab = { nav.navigateTab(it) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingNavBar(current: String?, blur: Boolean, onTab: (String) -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    Row(
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier.weight(1f).height(64.dp)
+                .glass(RoundedCornerShape(28.dp), blur = blur, elevation = 16.dp, strong = !blur)
+                .padding(horizontal = 6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            tabs.forEach { tab ->
+                val selected = current == tab.route
+                val tint by animateColorAsState(
+                    if (selected) PacelyColors.Ember else MaterialTheme.colorScheme.onSurfaceVariant, tween(Motion.STANDARD), label = "tab",
+                )
+                val bg by animateColorAsState(
+                    if (selected) PacelyColors.Ember.copy(alpha = 0.12f) else Color.Transparent, tween(Motion.STANDARD), label = "tabbg",
+                )
+                Column(
+                    Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(22.dp)).background(bg)
+                        .selectable(selected, role = Role.Tab) { haptics.performHapticFeedback(HapticFeedbackType.SegmentTick); onTab(tab.route) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Icon(tab.icon, null, tint = tint, modifier = Modifier.size(24.dp))
+                    Text(tab.label, style = MaterialTheme.typography.labelMedium, color = tint)
+                }
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        // Raised Record action
+        val interaction = remember { MutableInteractionSource() }
+        val onRecord = current == Routes.RECORD
+        Box(
+            Modifier.size(64.dp)
+                .pressScale(interaction, pressed = 0.92f)
+                .shadow(20.dp, CircleShape, ambientColor = PacelyColors.Ember.copy(alpha = 0.5f), spotColor = PacelyColors.Ember.copy(alpha = 0.5f))
+                .clip(CircleShape)
+                .background(PacelyColors.CtaGradient)
+                .selectable(onRecord, interaction, ripple(color = Color.White), role = Role.Tab) {
+                    haptics.performHapticFeedback(HapticFeedbackType.ContextClick); onTab(Routes.RECORD)
+                }
+                .semantics { contentDescription = "Record" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.DirectionsRun, null, tint = Color.White, modifier = Modifier.size(30.dp))
+        }
+    }
+}
+
+private fun NavHostController.navigateTab(route: String) = navigate(route) {
+    popUpTo(graph.findStartDestination().id) { saveState = true }
+    launchSingleTop = true
+    restoreState = true
+}

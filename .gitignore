@@ -1,0 +1,15 @@
+# Gradle / build
+.gradle/
+build/
+app/build/
+.kotlin/
+# Local config (contains SDK path) & IDE
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+# Signing secrets — never commit
+*.jks
+*.keystore
+keystore.properties

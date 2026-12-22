@@ -1,0 +1,415 @@
+package com.pacely.app.service
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.SystemClock
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleService
+import androidx.lifecycle.lifecycleScope
+import com.pacely.app.data.db.TrackPointEntity
+import com.pacely.app.data.db.WorkoutEntity
+import com.pacely.app.data.location.LocationSource
+import com.pacely.app.data.prefs.UserPreferencesRepository
+import com.pacely.app.data.repository.StepRepository
+import com.pacely.app.data.repository.TrackingRepository
+import com.pacely.app.data.repository.WorkoutRepository
+import com.pacely.app.data.sensors.StepSensorSource
+import com.pacely.app.domain.calc.CadenceTracker
+import com.pacely.app.domain.calc.CalorieCalculator
+import com.pacely.app.domain.calc.PaceCalculator
+import com.pacely.app.domain.calc.RollingSpeed
+import com.pacely.app.domain.calc.SplitTracker
+import com.pacely.app.domain.model.ActivityType
+import com.pacely.app.domain.model.GeoPoint
+import com.pacely.app.domain.model.GpsMode
+import com.pacely.app.domain.model.Split
+import com.pacely.app.domain.model.TrackingStatus
+import com.pacely.app.domain.model.UnitSystem
+import com.pacely.app.domain.model.UserProfile
+import com.pacely.app.domain.model.WorkoutStatus
+import com.pacely.app.domain.tracking.GpsFilter
+import com.pacely.app.domain.tracking.PolylineCodec
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import javax.inject.Inject
+
+/**
+ * Foreground service that owns a live workout (docs/03-sensors-tracking.md §4).
+ * Every accepted GPS point is written to Room immediately, so nothing is lost if the process dies.
+ */
+@AndroidEntryPoint
+class TrackingService : LifecycleService() {
+
+    @Inject lateinit var tracking: TrackingRepository
+    @Inject lateinit var workouts: WorkoutRepository
+    @Inject lateinit var steps: StepRepository
+    @Inject lateinit var stepSensors: StepSensorSource
+    @Inject lateinit var location: LocationSource
+    @Inject lateinit var prefs: UserPreferencesRepository
+
+    private val lock = Mutex()
+    private var collectJobs = mutableListOf<Job>()
+    private var tickerJob: Job? = null
+
+    // ---- live workout state (owned by the service) ----
+    private var workoutId: Long = -1
+    private var type = ActivityType.RUN
+    private var profile = UserProfile()
+    private var gpsFilter = GpsFilter(ActivityType.RUN)
+    private var segment = 0
+    private val segments = mutableListOf<MutableList<GeoPoint>>()
+    /** Bumped on every route change; the immutable copy is only rebuilt when it changes. */
+    private var routeVersion = 0
+    private var publishedVersion = -1
+    private var publishedSegments: List<List<GeoPoint>> = emptyList()
+    private var distanceM = 0.0
+    private var accumulatedMs = 0L
+    private var activeSinceElapsed = 0L
+    private var stepsTotal = 0
+    private var stepBaseline: Long? = null
+    private var stepsAtBaseline = 0
+    private var calories = 0.0
+    private var lastGoodFixElapsed = 0L
+    private var lastAccuracy: Float? = null
+    private var hasLocationPermission = false
+    private val rollingSpeed = RollingSpeed()
+    private val cadence = CadenceTracker()
+    private var splitTracker = SplitTracker()
+    private var lastSnapshotElapsed = 0L
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        when (intent?.action) {
+            ACTION_START -> handleStart(intent)
+            ACTION_PAUSE -> lifecycleScope.launch { pause() }
+            ACTION_RESUME -> lifecycleScope.launch { resume() }
+            ACTION_STOP -> lifecycleScope.launch { stop() }
+        }
+        return START_STICKY
+    }
+
+    // ------------------------------------------------------------------ start
+
+    private fun handleStart(intent: Intent) {
+        hasLocationPermission = granted(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (!goForeground()) {
+            stopSelf()
+            return
+        }
+        if (workoutId != -1L) return // already running
+
+        val existingId = intent.getLongExtra(EXTRA_WORKOUT_ID, -1L)
+        val requestedType = intent.getStringExtra(EXTRA_TYPE)?.let { ActivityType.valueOf(it) } ?: ActivityType.RUN
+
+        lifecycleScope.launch {
+            lock.withLock {
+                profile = prefs.current()
+                splitTracker = SplitTracker(if (profile.units == UnitSystem.IMPERIAL) 1609.344 else 1000.0)
+                if (existingId != -1L) restore(existingId) else create(requestedType)
+                gpsFilter = GpsFilter(type)
+                activeSinceElapsed = SystemClock.elapsedRealtime()
+                lastGoodFixElapsed = 0L
+                startCollecting()
+                startTicker()
+                publish(TrackingStatus.ACTIVE)
+            }
+        }
+    }
+
+    private suspend fun create(t: ActivityType) {
+        type = t
+        workoutId = workouts.createWorkout(t, System.currentTimeMillis())
+        segment = 0
+        segments.clear(); segments += mutableListOf<GeoPoint>()
+        routeVersion++
+    }
+
+    /** Rebuild state from Room after the process was killed mid-workout. */
+    private suspend fun restore(id: Long) {
+        val w = workouts.getWorkout(id) ?: return create(type)
+        workoutId = id
+        type = w.type
+        distanceM = w.distanceM
+        accumulatedMs = w.movingTimeMs
+        stepsTotal = w.steps
+        calories = w.calories.toDouble()
+        segments.clear()
+        workouts.getTrackPoints(id).groupBy { it.segment }.toSortedMap().values.forEach { pts ->
+            segments += pts.map { GeoPoint(it.lat, it.lng) }.toMutableList()
+        }
+        segment = workouts.maxSegment(id) + 1
+        segments += mutableListOf<GeoPoint>()
+        routeVersion++
+        splitTracker.restore(
+            workouts.observeSplits(id).first().map { Split(it.splitIndex, it.distanceM, it.durationMs, it.paceSecPerKm) },
+        )
+        workouts.update(w.copy(status = WorkoutStatus.ACTIVE))
+    }
+
+    // ------------------------------------------------------------- collection
+
+    private fun startCollecting() {
+        stopCollecting()
+        stepBaseline = null
+        stepsAtBaseline = stepsTotal
+        rollingSpeed.clear()
+
+        if (hasLocationPermission) {
+            collectJobs += lifecycleScope.launch {
+                location.updates().collect { fix -> lock.withLock { onFix(fix) } }
+            }
+        }
+        if (hasActivityPermission()) {
+            collectJobs += lifecycleScope.launch {
+                stepSensors.stepCounter(maxLatencyUs = 0).collect { c -> lock.withLock { onStepCounter(c) } }
+            }
+            collectJobs += lifecycleScope.launch {
+                stepSensors.stepEvents().collect { t -> cadence.onStep(t) }
+            }
+        }
+    }
+
+    private fun stopCollecting() {
+        collectJobs.forEach { it.cancel() }
+        collectJobs.clear()
+    }
+
+    private suspend fun onFix(fix: com.pacely.app.domain.model.LocationFix) {
+        lastAccuracy = fix.accuracyM
+        when (val r = gpsFilter.process(fix, System.currentTimeMillis())) {
+            is GpsFilter.Result.Accepted -> {
+                lastGoodFixElapsed = SystemClock.elapsedRealtime()
+                distanceM += r.distanceM
+                segments.last().add(r.point)
+                routeVersion++
+                workouts.addPoint(
+                    TrackPointEntity(
+                        workoutId = workoutId,
+                        segment = segment,
+                        lat = r.point.lat,
+                        lng = r.point.lng,
+                        altitude = fix.altitudeM,
+                        accuracy = fix.accuracyM,
+                        speed = fix.speedMps ?: 0f,
+                        cumulativeDistanceM = distanceM,
+                        timestamp = fix.timeMs,
+                    ),
+                )
+            }
+            is GpsFilter.Result.Stationary -> lastGoodFixElapsed = SystemClock.elapsedRealtime()
+            is GpsFilter.Result.Rejected -> Unit
+        }
+    }
+
+    private suspend fun onStepCounter(counter: Long) {
+        steps.onCounter(counter) // keep the daily total in sync too
+        val base = stepBaseline ?: run { stepBaseline = counter; return }
+        val newTotal = stepsAtBaseline + (counter - base).toInt()
+        val delta = newTotal - stepsTotal
+        stepsTotal = newTotal
+        // Sensor fusion: when GPS is weak, distance comes from steps × stride.
+        if (delta > 0 && currentGpsMode() != GpsMode.GOOD) {
+            distanceM += delta * profile.strideFor(type)
+        }
+    }
+
+    private fun currentGpsMode(): GpsMode {
+        if (!hasLocationPermission) return GpsMode.STEPS_ONLY
+        if (lastGoodFixElapsed == 0L) return GpsMode.SEARCHING
+        val since = SystemClock.elapsedRealtime() - lastGoodFixElapsed
+        return when {
+            since < 5_000 -> GpsMode.GOOD
+            since < 10_000 -> GpsMode.WEAK
+            else -> GpsMode.STEPS_ONLY
+        }
+    }
+
+    // ----------------------------------------------------------------- ticker
+
+    private fun startTicker() {
+        tickerJob?.cancel()
+        tickerJob = lifecycleScope.launch {
+            while (isActive) {
+                delay(1_000)
+                lock.withLock { tick() }
+            }
+        }
+    }
+
+    private suspend fun tick() {
+        val moving = movingTimeMs()
+        rollingSpeed.add(moving, distanceM)
+        val speed = rollingSpeed.speedMps() ?: 0.0
+        calories += CalorieCalculator.kcal(type, speed, profile.weightKg, 1_000)
+        if (splitTracker.update(distanceM, moving)) {
+            workouts.replaceSplits(workoutId, splitTracker.all)
+        }
+        publish(TrackingStatus.ACTIVE)
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastSnapshotElapsed > 10_000) {
+            lastSnapshotElapsed = now
+            snapshot(WorkoutStatus.ACTIVE)
+        }
+    }
+
+    private fun movingTimeMs(): Long =
+        accumulatedMs + if (activeSinceElapsed > 0) SystemClock.elapsedRealtime() - activeSinceElapsed else 0
+
+    private fun publish(status: TrackingStatus) {
+        if (publishedVersion != routeVersion) {
+            publishedSegments = segments.map { s -> s.toList() }
+            publishedVersion = routeVersion
+        }
+        val speed = rollingSpeed.speedMps()
+        val pace = speed?.takeIf { it >= 0.5 }?.let { 1000.0 / it }
+        tracking.update {
+            it.copy(
+                status = status,
+                workoutId = workoutId,
+                activityType = type,
+                movingTimeMs = movingTimeMs(),
+                distanceM = distanceM,
+                steps = stepsTotal,
+                currentPaceSecPerKm = if (status == TrackingStatus.ACTIVE) pace else null,
+                cadenceSpm = cadence.spm(System.currentTimeMillis()),
+                calories = calories.toInt(),
+                gpsAccuracyM = lastAccuracy,
+                gpsMode = currentGpsMode(),
+                segments = publishedSegments,
+                routeVersion = routeVersion,
+                lastLocation = segments.lastOrNull { s -> s.isNotEmpty() }?.last(),
+                splits = splitTracker.all,
+            )
+        }
+        updateNotification(status)
+    }
+
+    // ------------------------------------------------------ pause/resume/stop
+
+    private suspend fun pause() = lock.withLock {
+        if (workoutId == -1L || activeSinceElapsed == 0L) return@withLock
+        accumulatedMs = movingTimeMs()
+        activeSinceElapsed = 0L
+        stopCollecting()
+        tickerJob?.cancel()
+        publish(TrackingStatus.PAUSED)
+        snapshot(WorkoutStatus.PAUSED)
+    }
+
+    private suspend fun resume() = lock.withLock {
+        if (workoutId == -1L || activeSinceElapsed != 0L) return@withLock
+        segment += 1
+        segments += mutableListOf<GeoPoint>()
+        routeVersion++
+        gpsFilter.startNewSegment()
+        activeSinceElapsed = SystemClock.elapsedRealtime()
+        startCollecting()
+        startTicker()
+        publish(TrackingStatus.ACTIVE)
+    }
+
+    private suspend fun stop() {
+        val id = lock.withLock {
+            if (workoutId == -1L) return@withLock -1L
+            accumulatedMs = movingTimeMs()
+            activeSinceElapsed = 0L
+            stopCollecting()
+            tickerJob?.cancel()
+            workouts.replaceSplits(workoutId, splitTracker.all)
+            snapshot(WorkoutStatus.COMPLETED, final = true)
+            workoutId
+        }
+        tracking.reset()
+        if (id != -1L) tracking.emitFinished(id)
+        workoutId = -1
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private suspend fun snapshot(status: WorkoutStatus, final: Boolean = false) {
+        val w: WorkoutEntity = workouts.getWorkout(workoutId) ?: return
+        val moving = movingTimeMs()
+        val splits = splitTracker.all
+        workouts.update(
+            w.copy(
+                status = status,
+                endTime = if (final) System.currentTimeMillis() else w.endTime,
+                movingTimeMs = moving,
+                distanceM = distanceM,
+                steps = stepsTotal,
+                avgPaceSecPerKm = PaceCalculator.paceSecPerKm(distanceM, moving),
+                bestPaceSecPerKm = splits.minOfOrNull { it.paceSecPerKm },
+                avgCadence = if (moving > 60_000) (stepsTotal / (moving / 60_000.0)).toInt() else null,
+                calories = calories.toInt(),
+                polyline = if (final) {
+                    PolylineCodec.encodeSegments(segments.map { PolylineCodec.simplify(it) })
+                } else {
+                    w.polyline
+                },
+            ),
+        )
+    }
+
+    // ------------------------------------------------------------ foreground
+
+    private fun goForeground(): Boolean {
+        var types = 0
+        if (Build.VERSION.SDK_INT >= 29 && hasLocationPermission) {
+            types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        }
+        if (Build.VERSION.SDK_INT >= 34 && hasActivityPermission()) {
+            types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH
+        }
+        if (Build.VERSION.SDK_INT >= 34 && types == 0) return false
+        return runCatching {
+            ServiceCompat.startForeground(
+                this,
+                TrackingNotification.ID,
+                TrackingNotification.build(this, tracking.state.value),
+                types,
+            )
+        }.isSuccess
+    }
+
+    private var lastNotifyText = ""
+    private fun updateNotification(status: TrackingStatus) {
+        if (Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS)) return
+        val state = tracking.state.value.copy(status = status)
+        val key = "${status}_${state.movingTimeMs / 1000}_${state.distanceM.toInt()}"
+        if (key == lastNotifyText) return
+        lastNotifyText = key
+        @Suppress("MissingPermission")
+        NotificationManagerCompat.from(this).notify(TrackingNotification.ID, TrackingNotification.build(this, state))
+    }
+
+    private fun hasActivityPermission() =
+        Build.VERSION.SDK_INT < 29 || granted(Manifest.permission.ACTIVITY_RECOGNITION)
+
+    private fun granted(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
+
+    override fun onDestroy() {
+        stopCollecting()
+        tickerJob?.cancel()
+        super.onDestroy()
+    }
+
+    companion object {
+        const val ACTION_START = "com.pacely.app.action.START"
+        const val ACTION_PAUSE = "com.pacely.app.action.PAUSE"
+        const val ACTION_RESUME = "com.pacely.app.action.RESUME"
+        const val ACTION_STOP = "com.pacely.app.action.STOP"
+        const val EXTRA_TYPE = "type"
+        const val EXTRA_WORKOUT_ID = "workout_id"
+    }
+}
