@@ -91,8 +91,16 @@ class WorkoutRepository @Inject constructor(
         }
     }
 
+    private val _deleted = kotlinx.coroutines.flow.MutableSharedFlow<Long>(extraBufferCapacity = 4)
+
+    /** Ids of workouts just soft-deleted — the app shows one "Undo" snackbar for these. */
+    val deleted: kotlinx.coroutines.flow.SharedFlow<Long> = _deleted
+
     /** Soft delete (undo-able). */
-    suspend fun delete(id: Long) = workoutDao.setDeleted(id, true)
+    suspend fun delete(id: Long) {
+        workoutDao.setDeleted(id, true)
+        _deleted.tryEmit(id)
+    }
     suspend fun undoDelete(id: Long) = workoutDao.setDeleted(id, false)
 
     /** Used when discarding a workout right after recording. */

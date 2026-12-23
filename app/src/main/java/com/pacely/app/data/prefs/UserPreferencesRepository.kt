@@ -1,6 +1,8 @@
 package com.pacely.app.data.prefs
 
 import com.pacely.app.domain.model.ThemeMode
+import com.pacely.app.domain.model.GlassPrefs
+import com.pacely.app.domain.model.GlassStyle
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -37,6 +39,12 @@ class UserPreferencesRepository @Inject constructor(
         val SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val BATTERY_PROMPT = booleanPreferencesKey("battery_prompt_dismissed")
         val THEME = stringPreferencesKey("theme_mode")
+        val GLASS_STYLE = stringPreferencesKey("glass_style")
+        val GLASS_ALPHA = floatPreferencesKey("glass_transparency")
+        val GLASS_BLUR = booleanPreferencesKey("glass_blur")
+        val GLASS_GLOW = floatPreferencesKey("glass_glow")
+        val REDUCE_TRANSPARENCY = booleanPreferencesKey("reduce_transparency")
+        val REDUCE_MOTION = booleanPreferencesKey("reduce_motion")
         val STEP_DATE = stringPreferencesKey("step_baseline_date")
         val STEP_BASE = longPreferencesKey("step_baseline")
         val STEP_LAST = longPreferencesKey("last_counter_value")
@@ -59,6 +67,14 @@ class UserPreferencesRepository @Inject constructor(
             keepScreenOn = p[K.SCREEN_ON] ?: false,
             batteryPromptDismissed = p[K.BATTERY_PROMPT] ?: false,
             themeMode = p[K.THEME]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
+            glass = GlassPrefs(
+                style = p[K.GLASS_STYLE]?.let { runCatching { GlassStyle.valueOf(it) }.getOrNull() } ?: GlassStyle.FROSTED,
+                transparency = p[K.GLASS_ALPHA] ?: 0.6f,
+                blur = p[K.GLASS_BLUR] ?: true,
+                glow = p[K.GLASS_GLOW] ?: 0.6f,
+                reduceTransparency = p[K.REDUCE_TRANSPARENCY] ?: false,
+                reduceMotion = p[K.REDUCE_MOTION] ?: false,
+            ),
             onboardingDone = p[K.ONBOARDING] ?: false,
         )
     }
@@ -96,6 +112,14 @@ class UserPreferencesRepository @Inject constructor(
     suspend fun setUnits(units: UnitSystem) = dataStore.edit { it[K.UNITS] = units.name }
     suspend fun setGoal(goal: Int) = dataStore.edit { it[K.GOAL] = goal }
     suspend fun setKeepScreenOn(on: Boolean) = dataStore.edit { it[K.SCREEN_ON] = on }
+    suspend fun setGlass(g: GlassPrefs) = dataStore.edit {
+        it[K.GLASS_STYLE] = g.style.name
+        it[K.GLASS_ALPHA] = g.transparency.coerceIn(0f, 1f)
+        it[K.GLASS_BLUR] = g.blur
+        it[K.GLASS_GLOW] = g.glow.coerceIn(0f, 1f)
+        it[K.REDUCE_TRANSPARENCY] = g.reduceTransparency
+        it[K.REDUCE_MOTION] = g.reduceMotion
+    }
     suspend fun setThemeMode(mode: ThemeMode) = dataStore.edit { it[K.THEME] = mode.name }
     suspend fun dismissBatteryPrompt() = dataStore.edit { it[K.BATTERY_PROMPT] = true }
     /** Pass nulls to return to automatic (height-based) strides. */

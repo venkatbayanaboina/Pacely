@@ -61,7 +61,7 @@ fun SpeedSection(stats: SpeedStats, units: UnitSystem) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         InfoChip(
             "At top speed", Formatters.minutesSeconds(stats.timeNearMaxMs),
-            "≥ ${fmt(units.speed(stats.maxKmh * SpeedAnalysis.NEAR_MAX))} $unit", PacelyColors.Ember, Modifier.weight(1f),
+            "≥ ${fmt(units.speed(stats.maxKmh * SpeedAnalysis.NEAR_MAX))} $unit", Pacely.colors.data.speed, Modifier.weight(1f),
         )
         InfoChip("Stopped", Formatters.minutesSeconds(stats.stoppedMs), "below ${fmt(units.speed(SpeedAnalysis.STOPPED_KMH))} $unit", Pacely.colors.warning, Modifier.weight(1f))
     }
@@ -75,7 +75,7 @@ fun SpeedSection(stats: SpeedStats, units: UnitSystem) {
         Text("${stats.durationMs / 60_000} min", style = MaterialTheme.typography.labelSmall, color = Pacely.colors.textTertiary)
     }
     Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(width = 14.dp, height = 3.dp).clip(CircleShape).background(PacelyColors.Ember))
+        Box(Modifier.size(width = 14.dp, height = 3.dp).clip(CircleShape).background(PacelyColors.SpeedGradient))
         Text("  Speed", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(16.dp))
         Box(Modifier.size(width = 14.dp, height = 2.dp).background(MaterialTheme.colorScheme.onSurfaceVariant))
@@ -104,7 +104,7 @@ private fun InfoChip(title: String, value: String, hint: String, tint: Color, mo
 
 @Composable
 private fun SpeedChart(stats: SpeedStats, units: UnitSystem) {
-    val line = PacelyColors.Ember
+    val line = PacelyColors.SpeedStart
     val avgColor = MaterialTheme.colorScheme.onSurfaceVariant
     val grid = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
     val maxDot = Pacely.colors.success
@@ -132,8 +132,8 @@ private fun SpeedChart(stats: SpeedStats, units: UnitSystem) {
                 lineTo(x(pts.first().movingMs), size.height)
                 close()
             }
-            drawPath(fill, Brush.verticalGradient(listOf(line.copy(alpha = 0.35f), line.copy(alpha = 0f))))
-            drawPath(path, line, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawPath(fill, Brush.verticalGradient(listOf(PacelyColors.SpeedEnd.copy(alpha = 0.30f), line.copy(alpha = 0f))))
+            drawPath(path, Brush.horizontalGradient(listOf(PacelyColors.SpeedStart, PacelyColors.SpeedEnd)), style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
             val ay = y(stats.avgKmh)
             drawLine(avgColor, Offset(0f, ay), Offset(size.width, ay), strokeWidth = 1.5.dp.toPx(), pathEffect = dash)
             val peak = pts.maxBy { it.kmh }
@@ -152,7 +152,8 @@ private fun ZoneBars(stats: SpeedStats, units: UnitSystem) {
     val total = stats.zones.sumOf { it.timeMs }.coerceAtLeast(1L)
     val longest = stats.zones.maxOf { it.timeMs }.coerceAtLeast(1L)
     val colors = listOf(
-        PacelyColors.Blue, Pacely.colors.success, Pacely.colors.warning, PacelyColors.Ember, Color(0xFFE0245E),
+        Pacely.colors.data.distance, Pacely.colors.success, Pacely.colors.warning, Pacely.colors.data.energy,
+        if (Pacely.colors.dark) Color(0xFFFF5C8A) else Color(0xFFE0245E),
     )
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         stats.zones.forEachIndexed { i, z ->

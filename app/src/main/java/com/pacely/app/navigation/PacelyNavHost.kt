@@ -8,6 +8,12 @@ import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animate
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -35,8 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Timeline
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -70,6 +75,14 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.pacely.app.core.designsystem.GradientBackground
 import com.pacely.app.core.designsystem.LocalHazeState
+import com.pacely.app.core.designsystem.LocalThemeToggle
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import kotlinx.coroutines.flow.collectLatest
 import com.pacely.app.core.designsystem.Motion
 import com.pacely.app.core.designsystem.PacelyColors
 import com.pacely.app.core.designsystem.glass
@@ -95,22 +108,47 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 
 private val tabs = listOf(
     Tab(Routes.HOME, "Home", Icons.Rounded.Home),
-    Tab(Routes.HISTORY, "History", Icons.Rounded.Timeline),
-    Tab(Routes.PROFILE, "Profile", Icons.Rounded.Person),
+    Tab(Routes.HISTORY, "History", Icons.Rounded.History),
 )
-private val tabRoutes = setOf(Routes.HOME, Routes.RECORD, Routes.HISTORY, Routes.PROFILE)
+private val tabRoutes = setOf(Routes.HOME, Routes.RECORD, Routes.HISTORY)
 
 @Composable
 fun PacelyNavHost(
     workoutLive: Boolean = false,
     consumeLiveRedirect: () -> Boolean = { false },
+    /** Called when the first screen can be shown (lets the splash screen go). */
+    onContentReady: () -> Unit = {},
     nav: NavHostController = rememberNavController(),
+    chrome: AppChromeViewModel = hiltViewModel(),
 ) {
+    val snackbar = remember { SnackbarHostState() }
+    // One "Undo" for every delete, wherever it happened (History swipe or the workout page).
+    LaunchedEffect(Unit) {
+        chrome.deleted.collectLatest { id ->
+            snackbar.currentSnackbarData?.dismiss()
+            val r = snackbar.showSnackbar("Workout deleted", "Undo", withDismissAction = true, duration = SnackbarDuration.Long)
+            if (r == SnackbarResult.ActionPerformed) chrome.undoDelete(id)
+        }
+    }
     val backStack by nav.currentBackStackEntryAsState()
     val current = backStack?.destination?.route
     var recordImmersive by remember { mutableStateOf(false) }
     val showBar = current in tabRoutes && !(current == Routes.RECORD && (workoutLive || recordImmersive))
     val haze = rememberHazeState()
+    // Background parallax: any scrolling screen reports its scroll through nested scroll.
+    val bgScroll = remember { mutableFloatStateOf(0f) }
+    val scrollLink = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                bgScroll.floatValue = (bgScroll.floatValue + consumed.y).coerceIn(-2000f, 0f)
+                return Offset.Zero
+            }
+        }
+    }
+    // New screen → glide the background back to its resting place.
+    LaunchedEffect(current) {
+        if (bgScroll.floatValue != 0f) animate(bgScroll.floatValue, 0f, animationSpec = tween(Motion.EMPHASIZED)) { v, _ -> bgScroll.floatValue = v }
+    }
     // Workout in progress at launch / notification tap → show it.
     LaunchedEffect(workoutLive, current) {
         if (workoutLive && current != null && consumeLiveRedirect() && current != Routes.RECORD && current != Routes.SUMMARY) {
@@ -120,14 +158,21 @@ fun PacelyNavHost(
             }
         }
     }
+    // Only Home makes the splash wait (for its real numbers). Any other first screen, like one
+    // restored after Android closed the app or Record for a workout in progress, shows at once.
+    LaunchedEffect(current) {
+        if (current != null && current != Routes.HOME) onContentReady()
+    }
 
-    CompositionLocalProvider(LocalHazeState provides haze) {
+    CompositionLocalProvider(LocalHazeState provides haze, LocalThemeToggle provides { chrome.setDark(it) }) {
         Box(Modifier.fillMaxSize()) {
-            GradientBackground(Modifier.fillMaxSize().hazeSource(haze)) {
+            // `haze` = background + screens (the bottom bar blurs it). GradientBackground adds a
+            // background-only source that cards blur (LocalBackdropHaze).
+            GradientBackground(Modifier.fillMaxSize().hazeSource(haze), scrollOffset = { bgScroll.floatValue }) {
                 NavHost(
                     navController = nav,
                     startDestination = Routes.HOME,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().nestedScroll(scrollLink),
                     // Fade-through between tabs; slide for pushed detail screens.
                     enterTransition = {
                         if (targetState.destination.route == Routes.SUMMARY) slideInHorizontally(tween(Motion.EMPHASIZED, easing = Motion.Standard)) { it / 3 } + fadeIn(tween(Motion.STANDARD))
@@ -144,24 +189,26 @@ fun PacelyNavHost(
                         HomeScreen(
                             onStartWorkout = { nav.navigateTab(Routes.RECORD) },
                             onOpenWorkout = { nav.navigate(Routes.summary(it)) },
-                            onOpenSettings = { nav.navigateTab(Routes.PROFILE) },
+                            onOpenSettings = { nav.navigate(Routes.PROFILE) { launchSingleTop = true } },
                             onOpenHistory = { nav.navigateTab(Routes.HISTORY) },
+                            onReady = onContentReady,
                         )
                     }
                     composable(Routes.RECORD) {
                         RecordScreen(
                             onFinished = { id -> nav.navigate(Routes.summary(id, isNew = true)) { popUpTo(Routes.HOME) } },
                             onImmersiveChange = { recordImmersive = it },
-                            onOpenSettings = { nav.navigateTab(Routes.PROFILE) },
+                            onOpenSettings = { nav.navigate(Routes.PROFILE) { launchSingleTop = true } },
                         )
                     }
                     composable(Routes.HISTORY) {
                         HistoryScreen(
                             onOpenWorkout = { nav.navigate(Routes.summary(it)) },
                             onStartWorkout = { nav.navigateTab(Routes.RECORD) },
+                            onOpenProfile = { nav.navigate(Routes.PROFILE) { launchSingleTop = true } },
                         )
                     }
-                    composable(Routes.PROFILE) { ProfileScreen() }
+                    composable(Routes.PROFILE) { ProfileScreen(onBack = { if (!nav.popBackStack()) nav.navigateTab(Routes.HOME) }) }
                     composable(
                         Routes.SUMMARY,
                         arguments = listOf(
@@ -185,6 +232,13 @@ fun PacelyNavHost(
                             .background(Brush.verticalGradient(listOf(top.copy(alpha = 0.96f), Color.Transparent))),
                     )
                 }
+            }
+            SnackbarHost(
+                snackbar,
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                    .padding(bottom = if (showBar) 88.dp else 12.dp),
+            ) {
+                Snackbar(it, shape = RoundedCornerShape(16.dp), actionColor = Pacely.colors.accent)
             }
             AnimatedVisibility(
                 showBar,
@@ -220,10 +274,10 @@ private fun FloatingNavBar(current: String?, blur: Boolean, onTab: (String) -> U
             tabs.forEach { tab ->
                 val selected = current == tab.route
                 val tint by animateColorAsState(
-                    if (selected) PacelyColors.Ember else MaterialTheme.colorScheme.onSurfaceVariant, tween(Motion.STANDARD), label = "tab",
+                    if (selected) Pacely.colors.accent else MaterialTheme.colorScheme.onSurfaceVariant, tween(Motion.STANDARD), label = "tab",
                 )
                 val bg by animateColorAsState(
-                    if (selected) PacelyColors.Ember.copy(alpha = 0.12f) else Color.Transparent, tween(Motion.STANDARD), label = "tabbg",
+                    if (selected) Pacely.colors.accentSoft else Color.Transparent, tween(Motion.STANDARD), label = "tabbg",
                 )
                 Column(
                     Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(22.dp)).background(bg)

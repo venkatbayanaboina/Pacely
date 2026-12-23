@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -262,8 +263,8 @@ fun <T> SegmentedToggle(
         val offset by animateDpAsState(segW * index, tween(Motion.STANDARD, easing = Motion.Standard), label = "seg")
         Box(
             Modifier.offset(x = offset).width(segW).fillMaxHeight()
-                .shadow(6.dp, CircleShape, ambientColor = PacelyColors.Ember.copy(alpha = 0.3f), spotColor = PacelyColors.Ember.copy(alpha = 0.3f))
-                .clip(CircleShape).background(PacelyColors.CtaGradient),
+                .shadow(4.dp, CircleShape, ambientColor = PacelyColors.Ember.copy(alpha = 0.25f), spotColor = PacelyColors.Ember.copy(alpha = 0.25f))
+                .clip(CircleShape).background(PacelyColors.Ember),
         )
         Row(Modifier.fillMaxSize()) {
             options.forEachIndexed { i, opt ->
@@ -284,12 +285,13 @@ fun <T> SegmentedToggle(
 fun GlassChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val interaction = remember { MutableInteractionSource() }
     val haptics = LocalHapticFeedback.current
-    val textColor by animateColorAsState(if (selected) Color.White else MaterialTheme.colorScheme.onSurface, label = "chip")
+    val c = Pacely.colors
+    val textColor by animateColorAsState(if (selected) c.accent else MaterialTheme.colorScheme.onSurface, label = "chip")
     Box(
         modifier
             .height(40.dp)
             .pressScale(interaction)
-            .then(if (selected) Modifier.clip(CircleShape).background(PacelyColors.CtaGradient) else Modifier.glass(CircleShape, elevation = 0.dp))
+            .then(if (selected) Modifier.clip(CircleShape).background(c.accentSoft).border(1.dp, c.accent.copy(alpha = 0.45f), CircleShape) else Modifier.glass(CircleShape, elevation = 0.dp))
             .selectable(selected, interactionSource = interaction, indication = ripple(), role = Role.RadioButton) {
                 haptics.performHapticFeedback(HapticFeedbackType.SegmentTick); onClick()
             }
@@ -350,7 +352,10 @@ fun MetricChip(icon: ImageVector, value: String, label: String, tint: Color, mod
         modifier.glass(RoundedCornerShape(Radius.md), elevation = 0.dp).padding(14.dp)
             .semantics(mergeDescendants = true) { contentDescription = "$label $value ${unit.orEmpty()}" },
     ) {
-        Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = if (Pacely.colors.dark) 0.20f else 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) {
             Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))
         }
         Spacer(Modifier.height(10.dp))
@@ -391,9 +396,10 @@ private inline fun androidx.compose.ui.graphics.drawscope.DrawScope.rotateArc(bl
 
 /** Frosted GPS status pill (tint-only — it sits over a MapView). */
 @Composable
-fun GpsPill(mode: GpsMode, accuracyM: Float?, modifier: Modifier = Modifier) {
+fun GpsPill(mode: GpsMode, accuracyM: Float?, modifier: Modifier = Modifier, locationOff: Boolean = false) {
     val c = Pacely.colors
     val (bars, label, color) = when {
+        locationOff -> Triple(0, "Location off", MaterialTheme.colorScheme.error)
         mode == GpsMode.STEPS_ONLY -> Triple(0, "Steps only", c.warning)
         mode == GpsMode.SEARCHING || accuracyM == null -> Triple(0, "Finding GPS…", MaterialTheme.colorScheme.onSurfaceVariant)
         accuracyM < 10 -> Triple(3, "GPS strong", c.success)
@@ -421,9 +427,10 @@ fun GpsPill(mode: GpsMode, accuracyM: Float?, modifier: Modifier = Modifier) {
 /** Route drawn with Canvas — path built once per size via drawWithCache. */
 @Composable
 fun RouteThumbnail(segments: List<List<GeoPoint>>, modifier: Modifier = Modifier) {
-    val bg = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
+    val bg = MaterialTheme.colorScheme.onSurface.copy(alpha = if (Pacely.colors.dark) 0.06f else 0.05f)
     val start = Pacely.colors.success
     val end = MaterialTheme.colorScheme.error
+    val halo = Pacely.colors.routeHalo
     Box(
         modifier.clip(RoundedCornerShape(Radius.md)).background(bg).drawWithCache {
             val all = segments.flatten()
@@ -448,7 +455,7 @@ fun RouteThumbnail(segments: List<List<GeoPoint>>, modifier: Modifier = Modifier
             val first = Offset(x(all.first()), y(all.first()))
             val last = Offset(x(all.last()), y(all.last()))
             onDrawBehind {
-                drawPath(path, Color.White.copy(alpha = 0.7f), style = Stroke(sw + 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawPath(path, halo, style = Stroke(sw + 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
                 drawPath(path, brush, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
                 drawCircle(start, 3.5.dp.toPx(), first)
                 drawCircle(end, 3.5.dp.toPx(), last)
@@ -485,41 +492,93 @@ fun StepProgress(steps: Int, current: Int, modifier: Modifier = Modifier) {
 
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier, trailing: @Composable (RowScope.() -> Unit)? = null) {
-    Row(modifier.fillMaxWidth().padding(top = 24.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier.fillMaxWidth().padding(start = 4.dp, top = 28.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(text.uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
         trailing?.invoke(this)
     }
 }
 
-/** 56 dp settings row with leading icon tile, trailing value and chevron. */
+/** Inset used by settings rows inside a card (and by the dividers between them). */
+object SettingsInsets {
+    val horizontal = 14.dp
+    val tile = 34.dp
+    val gap = 14.dp
+    /** Start inset that lines dividers up with row titles. */
+    val divider = horizontal + tile + gap
+}
+
+/**
+ * Settings row: solid colour icon tile, title (+ optional subtitle), then a value, a custom
+ * [trailing] control, or a chevron when the row opens something.
+ */
 @Composable
 fun SettingsRow(
     icon: ImageVector,
     title: String,
     modifier: Modifier = Modifier,
+    subtitle: String? = null,
     value: String? = null,
-    tint: Color = PacelyColors.Ember,
+    valueColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    tint: Color = PacelyColors.Tile.Orange,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.md))
+        modifier.fillMaxWidth().heightIn(min = 60.dp).clip(RoundedCornerShape(Radius.md))
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 4.dp, vertical = 10.dp),
+            .padding(horizontal = SettingsInsets.horizontal, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(36.dp).clip(RoundedCornerShape(11.dp)).background(tint.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
+        IconTile(icon, tint, size = SettingsInsets.tile)
+        Spacer(Modifier.width(SettingsInsets.gap))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
-        Spacer(Modifier.width(14.dp))
-        Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-        if (value != null) Text(value, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-        trailing?.invoke()
+        if (value != null) {
+            Spacer(Modifier.width(10.dp))
+            Text(value, style = MaterialTheme.typography.bodyMedium, color = valueColor, maxLines = 1)
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(10.dp))
+            trailing()
+        }
         if (onClick != null && trailing == null) {
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Pacely.colors.textTertiary)
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Pacely.colors.textTertiary, modifier = Modifier.padding(start = 2.dp))
         }
     }
 }
+
+/** Divider between [SettingsRow]s, starting under the row titles. */
+@Composable
+fun SettingsDivider() = androidx.compose.material3.HorizontalDivider(
+    Modifier.padding(start = SettingsInsets.divider, end = SettingsInsets.horizontal),
+    color = MaterialTheme.colorScheme.outlineVariant,
+)
+
+/** Brand switch colours (accent track, white thumb) for both themes. */
+@Composable
+fun pacelySwitchColors() = androidx.compose.material3.SwitchDefaults.colors(
+    checkedTrackColor = MaterialTheme.colorScheme.primary,
+    checkedThumbColor = Color.White,
+    checkedBorderColor = Color.Transparent,
+    uncheckedTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+    uncheckedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f),
+    uncheckedThumbColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+)
+
+/** Brand slider colours for both themes. */
+@Composable
+fun pacelySliderColors() = androidx.compose.material3.SliderDefaults.colors(
+    thumbColor = MaterialTheme.colorScheme.primary,
+    activeTrackColor = MaterialTheme.colorScheme.primary,
+    inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+)
 
 @Composable
 fun EmptyState(
@@ -550,10 +609,19 @@ fun EmptyState(
     }
 }
 
-/** Tinted icon tile used in permission cards & settings. */
+/**
+ * Solid colour icon tile with a white glyph (settings rows, permission and prompt cards).
+ * A slight top-to-bottom gradient and a light top edge give it depth in both themes.
+ */
 @Composable
 fun IconTile(icon: ImageVector, tint: Color, size: Dp = 44.dp) {
-    Box(Modifier.size(size).clip(RoundedCornerShape(14.dp)).background(tint.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-        CompositionLocalProvider(LocalContentColor provides tint) { Icon(icon, null, modifier = Modifier.size(size * 0.5f)) }
+    val shape = RoundedCornerShape(size * 0.3f)
+    Box(
+        Modifier.size(size).clip(shape)
+            .background(Brush.verticalGradient(listOf(androidx.compose.ui.graphics.lerp(tint, Color.White, 0.16f), tint)))
+            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.Transparent)), shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        CompositionLocalProvider(LocalContentColor provides Color.White) { Icon(icon, null, modifier = Modifier.size(size * 0.56f)) }
     }
 }

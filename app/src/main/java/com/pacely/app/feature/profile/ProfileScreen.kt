@@ -1,16 +1,23 @@
 package com.pacely.app.feature.profile
 
-import com.pacely.app.domain.model.ThemeMode
-import com.pacely.app.core.permissions.BatteryOptimization
-import androidx.compose.material.icons.rounded.BatteryChargingFull
+import android.Manifest
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -19,20 +26,24 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Badge
-import androidx.compose.material.icons.rounded.Cake
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Height
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.MonitorWeight
+import androidx.compose.material.icons.rounded.LocationOff
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.outlined.MonitorWeight
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Straighten
-import androidx.compose.material.icons.rounded.Wc
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,10 +55,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.pacely.app.BuildConfig
@@ -57,11 +74,19 @@ import com.pacely.app.core.designsystem.PacelyColors
 import com.pacely.app.core.designsystem.PickerSheet
 import com.pacely.app.core.designsystem.SectionLabel
 import com.pacely.app.core.designsystem.SegmentedToggle
+import com.pacely.app.core.designsystem.SettingsDivider
 import com.pacely.app.core.designsystem.SettingsRow
 import com.pacely.app.core.designsystem.Spacing
-import com.pacely.app.core.designsystem.bottomNavClearance
 import com.pacely.app.core.designsystem.StatTile
 import com.pacely.app.core.designsystem.StepGoalSelector
+import com.pacely.app.core.designsystem.ThemeToggleButton
+import com.pacely.app.core.designsystem.glass
+import com.pacely.app.core.designsystem.pacelySwitchColors
+import com.pacely.app.core.permissions.AppPermissions
+import com.pacely.app.core.permissions.BatteryOptimization
+import com.pacely.app.core.permissions.LocationSettings
+import com.pacely.app.core.permissions.rememberLocationEnabler
+import com.pacely.app.core.permissions.rememberLocationOn
 import com.pacely.app.core.ui.BirthYearSheet
 import com.pacely.app.core.ui.HeightSheet
 import com.pacely.app.core.ui.NameSheet
@@ -71,7 +96,9 @@ import com.pacely.app.core.util.Formatters
 import com.pacely.app.core.util.Units
 import com.pacely.app.data.prefs.UserPreferencesRepository
 import com.pacely.app.data.repository.WorkoutRepository
+import com.pacely.app.domain.model.GlassPrefs
 import com.pacely.app.domain.model.Sex
+import com.pacely.app.domain.model.ThemeMode
 import com.pacely.app.domain.model.UnitSystem
 import com.pacely.app.domain.model.UserProfile
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -100,6 +127,7 @@ class ProfileViewModel @Inject constructor(
     fun setWeight(v: Float) = viewModelScope.launch { prefs.setWeight(v) }
     fun setUnits(u: UnitSystem) = viewModelScope.launch { prefs.setUnits(u) }
     fun setThemeMode(m: ThemeMode) = viewModelScope.launch { prefs.setThemeMode(m) }
+    fun setGlass(g: GlassPrefs) = viewModelScope.launch { prefs.setGlass(g) }
     fun setGoal(g: Int) = viewModelScope.launch { prefs.setGoal(g) }
     fun setKeepScreenOn(on: Boolean) = viewModelScope.launch { prefs.setKeepScreenOn(on) }
     fun setStrides(walk: Float?, run: Float?) = viewModelScope.launch { prefs.setStrides(walk, run) }
@@ -108,31 +136,60 @@ class ProfileViewModel @Inject constructor(
 private enum class Sheet { NAME, YEAR, SEX, HEIGHT, WEIGHT, STRIDE, GOAL }
 
 @Composable
-fun ProfileScreen(vm: ProfileViewModel = hiltViewModel()) {
+fun ProfileScreen(onBack: () -> Unit = {}, vm: ProfileViewModel = hiltViewModel()) {
     val s by vm.state.collectAsStateWithLifecycle()
     val p = s.profile
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
+    val activity = LocalActivity.current
+    val c = Pacely.colors
     var batteryExempt by remember { mutableStateOf(true) }
-    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+    var hasLocation by remember { mutableStateOf(AppPermissions.hasLocation(context)) }
+    LifecycleResumeEffect(Unit) {
         batteryExempt = BatteryOptimization.isExempt(context)
+        hasLocation = AppPermissions.hasLocation(context)
         onPauseOrDispose { }
     }
+    val locationOn by rememberLocationOn()
+    val enabler = rememberLocationEnabler()
+    val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        hasLocation = AppPermissions.hasLocation(context)
+        when {
+            // Blocked for good (no dialog shown): the only way back is Pacely's page in system settings.
+            !hasLocation && activity != null &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_FINE_LOCATION) ->
+                LocationSettings.openAppSettings(context)
+            hasLocation && !LocationSettings.isOn(context) -> enabler.request()
+        }
+    }
     var sheet by rememberSaveable { mutableStateOf<Sheet?>(null) }
-    val switchColors = SwitchDefaults.colors(checkedTrackColor = PacelyColors.Ember, checkedThumbColor = Color.White)
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .statusBarsPadding().padding(horizontal = Spacing.gutter),
     ) {
-        Spacer(Modifier.height(16.dp))
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(44.dp).glass(CircleShape, elevation = 0.dp).clickable(onClick = onBack)
+                    .semantics { contentDescription = "Back" },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = MaterialTheme.colorScheme.onSurface) }
+            Text("Profile & settings", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(start = 14.dp))
+            ThemeToggleButton()
+        }
+
+        Spacer(Modifier.height(24.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(72.dp).clip(CircleShape).background(PacelyColors.CtaGradient), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.size(72.dp).clip(CircleShape).background(PacelyColors.CtaGradient)
+                    .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f), Color.Transparent)), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
                 Text(p.name.firstOrNull()?.uppercase() ?: "P", color = Color.White, style = MaterialTheme.typography.displaySmall)
             }
             Spacer(Modifier.width(16.dp))
             Column {
                 Text(p.name.ifBlank { "Athlete" }, style = MaterialTheme.typography.headlineLarge)
-                Text("Member since install · data on this phone", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Your data stays on this phone", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Spacer(Modifier.height(20.dp))
@@ -145,94 +202,105 @@ fun ProfileScreen(vm: ProfileViewModel = hiltViewModel()) {
         }
 
         SectionLabel("Personal")
-        GlassCard(padding = 8.dp) {
-            SettingsRow(Icons.Rounded.Badge, "Name", value = p.name.ifBlank { "Add" }, onClick = { sheet = Sheet.NAME })
-            Divider()
-            SettingsRow(Icons.Rounded.Cake, "Birth year", value = p.birthYear?.let { "$it" } ?: "Add", tint = PacelyColors.Indigo, onClick = { sheet = Sheet.YEAR })
-            Divider()
-            SettingsRow(Icons.Rounded.Wc, "Sex", value = sexLabel(p.sex), tint = PacelyColors.Indigo, onClick = { sheet = Sheet.SEX })
+        SettingsCard {
+            SettingsRow(Icons.Rounded.Badge, "Name", value = p.name.ifBlank { "Add" }, tint = PacelyColors.Tile.Blue, onClick = { sheet = Sheet.NAME })
+            SettingsDivider()
+            SettingsRow(Icons.Rounded.CalendarMonth, "Birth year", value = p.birthYear?.let { "$it" } ?: "Add", tint = PacelyColors.Tile.Pink, onClick = { sheet = Sheet.YEAR })
+            SettingsDivider()
+            SettingsRow(Icons.Rounded.Person, "Sex", value = sexLabel(p.sex), tint = PacelyColors.Tile.Purple, onClick = { sheet = Sheet.SEX })
         }
 
         SectionLabel("Body & stride")
-        GlassCard(padding = 8.dp) {
-            SettingsRow(Icons.Rounded.Height, "Height", value = Units.heightLabel(p.heightCm, p.units), tint = PacelyColors.Blue, onClick = { sheet = Sheet.HEIGHT })
-            Divider()
-            SettingsRow(Icons.Rounded.MonitorWeight, "Weight", value = Units.weightLabel(p.weightKg, p.units), tint = PacelyColors.Blue, onClick = { sheet = Sheet.WEIGHT })
-            Divider()
+        SettingsCard {
+            SettingsRow(Icons.Rounded.Height, "Height", value = Units.heightLabel(p.heightCm, p.units), tint = PacelyColors.Tile.Teal, onClick = { sheet = Sheet.HEIGHT })
+            SettingsDivider()
+            SettingsRow(Icons.Outlined.MonitorWeight, "Weight", value = Units.weightLabel(p.weightKg, p.units), tint = PacelyColors.Tile.Green, onClick = { sheet = Sheet.WEIGHT })
+            SettingsDivider()
             SettingsRow(
-                Icons.Rounded.Straighten, "Stride length",
+                Icons.AutoMirrored.Rounded.DirectionsWalk, "Stride length",
+                subtitle = "Walk ${Units.strideLabel(p.strideWalkM, p.units)} · Run ${Units.strideLabel(p.strideRunM, p.units)}",
                 value = if (p.strideCustom) "Custom" else "Auto",
-                tint = PacelyColors.Blue, onClick = { sheet = Sheet.STRIDE },
+                tint = PacelyColors.Tile.Indigo, onClick = { sheet = Sheet.STRIDE },
             )
-            Text(
-                "Walk ${Units.strideLabel(p.strideWalkM, p.units)} · Run ${Units.strideLabel(p.strideRunM, p.units)} — used when GPS is weak",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 54.dp, end = 8.dp, bottom = 8.dp),
+        }
+        Footnote("Stride measures your distance when GPS is weak or off.")
+
+        SectionLabel("Goals & units")
+        SettingsCard {
+            SettingsRow(Icons.Rounded.Flag, "Daily step goal", value = Formatters.steps(p.dailyStepGoal), tint = PacelyColors.Tile.Orange, onClick = { sheet = Sheet.GOAL })
+            SettingsDivider()
+            SettingsRow(
+                Icons.Rounded.Straighten, "Units", tint = PacelyColors.Tile.Cyan,
+                trailing = {
+                    SegmentedToggle(
+                        listOf(UnitSystem.METRIC, UnitSystem.IMPERIAL), p.units, { vm.setUnits(it) },
+                        label = { if (it == UnitSystem.METRIC) "km" else "mi" },
+                        modifier = Modifier.width(116.dp), height = 36.dp,
+                    )
+                },
             )
         }
 
-        SectionLabel("Goals & preferences")
-        GlassCard(padding = 8.dp) {
-            SettingsRow(Icons.Rounded.Flag, "Daily step goal", value = Formatters.steps(p.dailyStepGoal), onClick = { sheet = Sheet.GOAL })
-            Divider()
-            Column(Modifier.padding(horizontal = 4.dp, vertical = 10.dp)) {
-                Text("Units", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(bottom = 10.dp))
-                SegmentedToggle(
-                    listOf(UnitSystem.METRIC, UnitSystem.IMPERIAL), p.units, { vm.setUnits(it) },
-                    label = { if (it == UnitSystem.METRIC) "Kilometres" else "Miles" }, height = 44.dp,
-                )
-            }
-            Divider()
-            Column(Modifier.padding(horizontal = 4.dp, vertical = 10.dp)) {
-                Text("Appearance", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(bottom = 10.dp))
-                SegmentedToggle(
-                    listOf(ThemeMode.SYSTEM, ThemeMode.LIGHT, ThemeMode.DARK), p.themeMode, { vm.setThemeMode(it) },
-                    label = {
-                        when (it) {
-                            ThemeMode.SYSTEM -> "Auto"
-                            ThemeMode.LIGHT -> "Light"
-                            ThemeMode.DARK -> "Dark"
-                        }
-                    },
-                    height = 44.dp,
-                )
-            }
-            Divider()
+        SectionLabel("During workouts")
+        SettingsCard {
             SettingsRow(
-                Icons.Rounded.LightMode, "Keep screen on while recording", tint = Pacely.colors.warning,
-                trailing = { Switch(p.keepScreenOn, vm::setKeepScreenOn, colors = switchColors) },
+                Icons.Rounded.Smartphone, "Keep screen on", subtitle = "While a workout is recording",
+                tint = PacelyColors.Tile.Amber,
+                trailing = { Switch(p.keepScreenOn, { vm.setKeepScreenOn(it) }, colors = pacelySwitchColors()) },
             )
-            Divider()
+            SettingsDivider()
+            val locationGood = hasLocation && locationOn
+            SettingsRow(
+                if (locationGood) Icons.Rounded.LocationOn else Icons.Rounded.LocationOff, "Location",
+                subtitle = when {
+                    !hasLocation -> "Allow precise location to map routes"
+                    !locationOn -> "Phone location is off — tap to turn on"
+                    else -> "Maps your route while you record"
+                },
+                value = when {
+                    !hasLocation -> "Not allowed"
+                    !locationOn -> "Off"
+                    else -> "On"
+                },
+                valueColor = if (locationGood) c.success else MaterialTheme.colorScheme.error,
+                tint = if (locationGood) PacelyColors.Tile.Green else PacelyColors.Tile.Red,
+                onClick = {
+                    when {
+                        !hasLocation -> locationPermission.launch(AppPermissions.location)
+                        !locationOn -> enabler.request()
+                        else -> LocationSettings.openSystemSettings(context)
+                    }
+                },
+            )
+            SettingsDivider()
             SettingsRow(
                 Icons.Rounded.BatteryChargingFull, "Background tracking",
+                subtitle = if (batteryExempt) "Keeps recording with the screen off" else "Battery saving may stop long workouts",
                 value = if (batteryExempt) "Allowed" else "Restricted",
-                tint = if (batteryExempt) Pacely.colors.success else Pacely.colors.warning,
+                valueColor = if (batteryExempt) c.success else c.warning,
+                tint = if (batteryExempt) PacelyColors.Tile.Green else PacelyColors.Tile.Amber,
                 onClick = {
                     if (batteryExempt) BatteryOptimization.openSettings(context) else BatteryOptimization.request(context)
                 },
             )
-            if (!batteryExempt) {
-                Text(
-                    "Battery saving may stop a workout when the screen is off. Tap to allow Pacely to keep running.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 60.dp, end = 12.dp, bottom = 8.dp),
-                )
-            }
         }
 
-        SectionLabel("About")
-        GlassCard(padding = 8.dp) {
-            SettingsRow(Icons.Rounded.Shield, "Privacy", value = "On-device only", tint = Pacely.colors.success)
-            Divider()
-            SettingsRow(Icons.Rounded.Info, "Version", value = BuildConfig.VERSION_NAME, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(
-                "Maps © OpenMapTiles © OpenStreetMap contributors, served by OpenFreeMap. Rendering by MapLibre.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 54.dp, end = 8.dp, bottom = 10.dp),
-            )
+        SectionLabel("Appearance")
+        GlassCard(padding = 0.dp) {
+            AppearanceSection(p.themeMode, p.glass, onTheme = { vm.setThemeMode(it) }, onGlass = { vm.setGlass(it) })
         }
-        Spacer(Modifier.height(bottomNavClearance()))
+
+        SectionLabel("Accessibility")
+        SettingsCard { AccessibilitySection(p.glass, onGlass = { vm.setGlass(it) }) }
+
+        SectionLabel("About")
+        SettingsCard {
+            SettingsRow(Icons.Rounded.Shield, "Privacy", value = "On-device only", tint = PacelyColors.Tile.Green)
+            SettingsDivider()
+            SettingsRow(Icons.Rounded.Info, "Version", value = BuildConfig.VERSION_NAME, tint = PacelyColors.Tile.Slate)
+        }
+        Footnote("Maps © OpenMapTiles © OpenStreetMap contributors, served by OpenFreeMap. Rendering by MapLibre.")
+        Spacer(Modifier.height(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 40.dp))
     }
 
     when (sheet) {
@@ -260,5 +328,17 @@ fun ProfileScreen(vm: ProfileViewModel = hiltViewModel()) {
 
 private fun sexLabel(s: Sex) = when (s) { Sex.FEMALE -> "Female"; Sex.MALE -> "Male"; Sex.UNSPECIFIED -> "Prefer not" }
 
+/** Glass card holding a group of settings rows (rows bring their own padding). */
 @Composable
-private fun Divider() = HorizontalDivider(Modifier.padding(start = 54.dp), color = MaterialTheme.colorScheme.outlineVariant)
+private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
+    GlassCard(padding = 0.dp) { Column(Modifier.padding(vertical = 4.dp), content = content) }
+}
+
+/** Small grey note under a settings group. */
+@Composable
+private fun Footnote(text: String) {
+    Text(
+        text, style = MaterialTheme.typography.bodySmall, color = Pacely.colors.textTertiary,
+        modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 8.dp),
+    )
+}

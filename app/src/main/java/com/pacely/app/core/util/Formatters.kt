@@ -53,6 +53,16 @@ object Formatters {
     /** Pace unit, e.g. "min/km" — pace is minutes per distance unit, not metres. */
     fun paceUnit(units: UnitSystem) = "min/${distanceUnit(units)}"
 
+    /** Speed from a pace: "9.7" (km/h, or mph for imperial). */
+    fun speed(secPerKm: Double?, units: UnitSystem = UnitSystem.METRIC): String {
+        if (secPerKm == null || secPerKm.isNaN() || secPerKm.isInfinite() || secPerKm <= 0 || secPerKm > 3600) return "–"
+        val kmh = 3600.0 / secPerKm
+        val v = if (units == UnitSystem.IMPERIAL) kmh * 1000 / METERS_PER_MILE else kmh
+        return String.format(Locale.US, "%.1f", v)
+    }
+
+    fun speedUnit(units: UnitSystem) = if (units == UnitSystem.IMPERIAL) "mph" else "km/h"
+
     fun steps(steps: Int): String = NumberFormat.getIntegerInstance().format(steps)
 
     fun dateTime(epochMs: Long): String =

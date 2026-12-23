@@ -16,6 +16,23 @@ enum class Sex { FEMALE, MALE, UNSPECIFIED }
 /** App appearance; SYSTEM follows the phone's dark-mode setting. */
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
+/** How see-through glass surfaces are (Settings → Appearance). */
+enum class GlassStyle { CLEAR, FROSTED, TINTED, SOLID }
+
+data class GlassPrefs(
+    val style: GlassStyle = GlassStyle.FROSTED,
+    /** 0 = least see-through, 1 = most. */
+    val transparency: Float = 0.6f,
+    /** Real backdrop blur (Android 12+). */
+    val blur: Boolean = true,
+    /** Strength of the colour glow behind the glass, 0..1. */
+    val glow: Float = 0.6f,
+    /** Accessibility: everything solid, highest contrast. */
+    val reduceTransparency: Boolean = false,
+    /** Stops the background drift. */
+    val reduceMotion: Boolean = false,
+)
+
 /** A plain lat/lng pair, free of any map SDK so the domain layer stays pure Kotlin. */
 data class GeoPoint(val lat: Double, val lng: Double)
 
@@ -72,6 +89,7 @@ data class UserProfile(
     val keepScreenOn: Boolean = false,
     val batteryPromptDismissed: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val glass: GlassPrefs = GlassPrefs(),
     val onboardingDone: Boolean = false,
 ) {
     fun strideFor(type: ActivityType) = if (type == ActivityType.RUN) strideRunM else strideWalkM

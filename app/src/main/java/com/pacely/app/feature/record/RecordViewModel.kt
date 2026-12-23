@@ -71,6 +71,7 @@ class RecordViewModel @Inject constructor(
     fun dismissBatteryPrompt() { viewModelScope.launch { prefs.dismissBatteryPrompt() } }
     fun setUnits(u: com.pacely.app.domain.model.UnitSystem) { viewModelScope.launch { prefs.setUnits(u) } }
     fun setThemeMode(m: com.pacely.app.domain.model.ThemeMode) { viewModelScope.launch { prefs.setThemeMode(m) } }
+    fun setGlass(g: com.pacely.app.domain.model.GlassPrefs) { viewModelScope.launch { prefs.setGlass(g) } }
     fun setKeepScreenOn(on: Boolean) { viewModelScope.launch { prefs.setKeepScreenOn(on) } }
 
     val stats: StateFlow<LiveStats> = tracking.state.map {

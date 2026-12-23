@@ -230,15 +230,16 @@ fun SummaryScreen(onDone: () -> Unit, vm: SummaryViewModel = hiltViewModel()) {
                     StatGrid(
                         listOfNotNull(
                             Triple("Time", Formatters.duration(workout.movingTimeMs), null),
+                            Triple("Avg speed", Formatters.speed(workout.avgPaceSecPerKm, units), Formatters.speedUnit(units)),
                             Triple("Avg pace", Formatters.pace(workout.avgPaceSecPerKm, units), Formatters.paceUnit(units)),
                             workout.bestPaceSecPerKm?.let { Triple("Fastest $unit", Formatters.pace(it, units), Formatters.paceUnit(units)) },
-                            workout.steps.takeIf { it > 0 }?.let { Triple("Steps", Formatters.steps(it), null) },
                         ),
                         columns = 2,
                     )
                     Spacer(Modifier.height(16.dp))
                     StatGrid(
                         listOfNotNull(
+                            workout.steps.takeIf { it > 0 }?.let { Triple("Steps", Formatters.steps(it), null) },
                             workout.avgCadence?.takeIf { it > 0 }?.let { Triple("Cadence", "$it", "spm") },
                             workout.calories.takeIf { it > 0 }?.let { Triple("Calories", "$it", "kcal") },
                             workout.steps.takeIf { it > 0 && workout.distanceM > 0 }?.let {
@@ -312,7 +313,7 @@ fun SummaryScreen(onDone: () -> Unit, vm: SummaryViewModel = hiltViewModel()) {
             title = { Text(if (vm.isNew) "Save this workout?" else "Save your changes?") },
             text = { Text(if (vm.isNew) "Keep it in your history, or discard it." else "You edited the title or notes.") },
             confirmButton = {
-                TextButton(onClick = { confirmLeave = false; vm.save(title, notes, onDone) }) { Text("Save", color = PacelyColors.Ember) }
+                TextButton(onClick = { confirmLeave = false; vm.save(title, notes, onDone) }) { Text("Save", color = Pacely.colors.accent) }
             },
             dismissButton = {
                 TextButton(onClick = { confirmLeave = false; if (vm.isNew) vm.discard(onDone) else onDone() }) {

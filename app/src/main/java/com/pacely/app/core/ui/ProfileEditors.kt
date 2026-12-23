@@ -176,7 +176,7 @@ fun StrideSheet(profile: UserProfile, onDismiss: () -> Unit, onSave: (walkM: Flo
             }
             Switch(
                 checked = !custom, onCheckedChange = { custom = !it; showErrors = false },
-                colors = SwitchDefaults.colors(checkedTrackColor = PacelyColors.Ember, checkedThumbColor = Color.White),
+                colors = com.pacely.app.core.designsystem.pacelySwitchColors(),
             )
         }
         if (custom) {

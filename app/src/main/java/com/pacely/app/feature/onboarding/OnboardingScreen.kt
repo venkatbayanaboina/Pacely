@@ -288,13 +288,13 @@ private fun PermissionsStep(onContinue: () -> Unit) {
             { TextButton(onClick = onContinue) { Text("Not now", color = MaterialTheme.colorScheme.onSurfaceVariant) } }
         } else null,
     ) {
-        PermissionCard(Icons.AutoMirrored.Rounded.DirectionsRun, "Physical activity", "Counts your steps with the motion sensor.", activityGranted, PacelyColors.Ember, required = true) {
+        PermissionCard(Icons.AutoMirrored.Rounded.DirectionsRun, "Physical activity", "Counts your steps with the motion sensor.", activityGranted, PacelyColors.Tile.Orange, required = true) {
             AppPermissions.activity?.let { request("activity", arrayOf(it), activityGranted) }
         }
-        PermissionCard(Icons.Rounded.LocationOn, "Precise location", "Maps your route. Only used while you record.", locationGranted, PacelyColors.Blue, required = true) {
+        PermissionCard(Icons.Rounded.LocationOn, "Precise location", "Maps your route. Only used while you record.", locationGranted, PacelyColors.Tile.Blue, required = true) {
             request("location", AppPermissions.location, locationGranted)
         }
-        PermissionCard(Icons.Rounded.Notifications, "Notifications", "Shows your live workout on the lock screen.", notifGranted, PacelyColors.Indigo, required = false) {
+        PermissionCard(Icons.Rounded.Notifications, "Notifications", "Shows your live workout on the lock screen.", notifGranted, PacelyColors.Tile.Indigo, required = false) {
             AppPermissions.notifications?.let { request("notif", arrayOf(it), notifGranted) }
         }
     }
@@ -318,8 +318,8 @@ private fun PermissionCard(icon: ImageVector, title: String, body: String, grant
             if (granted) {
                 Icon(Icons.Rounded.CheckCircle, "Allowed", tint = Pacely.colors.success, modifier = Modifier.size(28.dp))
             } else {
-                Box(Modifier.clip(RoundedCornerShape(50)).background(tint.copy(alpha = 0.14f)).padding(horizontal = 14.dp, vertical = 8.dp)) {
-                    Text("Allow", style = MaterialTheme.typography.labelLarge, color = tint)
+                Box(Modifier.clip(RoundedCornerShape(50)).background(Pacely.colors.accentSoft).padding(horizontal = 14.dp, vertical = 8.dp)) {
+                    Text("Allow", style = MaterialTheme.typography.labelLarge, color = Pacely.colors.accent)
                 }
             }
         }

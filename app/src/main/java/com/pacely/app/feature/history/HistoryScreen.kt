@@ -24,11 +24,14 @@ import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Snackbar
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.width
+import kotlinx.coroutines.flow.map
+import com.pacely.app.core.designsystem.ThemeToggleButton
+import com.pacely.app.core.designsystem.ProfileButton
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
@@ -118,15 +121,24 @@ class HistoryViewModel @Inject constructor(
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HistoryUiState())
 
     fun setFilter(f: ActivityType?) { filter.value = f }
+    val profileName: StateFlow<String> = prefs.profile.map { it.name }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
+
     fun delete(id: Long) = viewModelScope.launch { repo.delete(id) }
-    fun undo(id: Long) = viewModelScope.launch { repo.undoDelete(id) }
 }
 
 @Composable
-fun HistoryScreen(onOpenWorkout: (Long) -> Unit, onStartWorkout: () -> Unit, vm: HistoryViewModel = hiltViewModel()) {
+fun HistoryScreen(
+    onOpenWorkout: (Long) -> Unit,
+    onStartWorkout: () -> Unit,
+    onOpenProfile: () -> Unit = {},
+    vm: HistoryViewModel = hiltViewModel(),
+) {
     val s by vm.state.collectAsStateWithLifecycle()
-    val snackbar = remember { SnackbarHostState() }
+    val name by vm.profileName.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    // Workout waiting for "Delete?" confirmation.
+    var pending by remember { mutableStateOf<WorkoutCard?>(null) }
     val unit = Formatters.distanceUnit(s.units)
 
     Box(Modifier.fillMaxSize()) {
@@ -136,7 +148,12 @@ fun HistoryScreen(onOpenWorkout: (Long) -> Unit, onStartWorkout: () -> Unit, vm:
         ) {
             item(key = "header") {
                 Column(Modifier.statusBarsPadding().padding(top = 16.dp)) {
-                    Text("History", style = MaterialTheme.typography.headlineLarge)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("History", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.weight(1f))
+                        ThemeToggleButton()
+                        Spacer(Modifier.width(10.dp))
+                        ProfileButton(name, onOpenProfile)
+                    }
                     Spacer(Modifier.height(16.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GlassChip("All", s.filter == null, { vm.setFilter(null) })
@@ -184,11 +201,10 @@ fun HistoryScreen(onOpenWorkout: (Long) -> Unit, onStartWorkout: () -> Unit, vm:
                         enableDismissFromStartToEnd = false,
                         onDismiss = { value ->
                             if (value == SwipeToDismissBoxValue.EndToStart) {
-                                vm.delete(card.w.id)
-                                scope.launch {
-                                    val r = snackbar.showSnackbar("Workout deleted", "Undo", duration = SnackbarDuration.Short)
-                                    if (r == SnackbarResult.ActionPerformed) vm.undo(card.w.id)
-                                }
+                                // Snap the card back first: Lazy lists remember swipe state per key, so a
+                                // card restored by Undo would otherwise come back still swiped off-screen.
+                                scope.launch { dismiss.reset() }
+                                pending = card
                             }
                         },
                         backgroundContent = {
@@ -206,9 +222,26 @@ fun HistoryScreen(onOpenWorkout: (Long) -> Unit, onStartWorkout: () -> Unit, vm:
                 }
             }
         }
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = bottomNavClearance())) {
-            Snackbar(it, shape = RoundedCornerShape(Radius.md), actionColor = PacelyColors.EmberDark)
-        }
+    }
+
+    pending?.let { card ->
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            icon = { Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("Delete this workout?") },
+            text = {
+                Text(
+                    "${card.w.title} · ${Formatters.distanceValue(card.w.distanceM, s.units)} $unit on ${Formatters.dateTime(card.w.startTime)}. " +
+                        "You can undo this for a few seconds.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { vm.delete(card.w.id); pending = null }) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } },
+        )
     }
 }
 
@@ -236,12 +269,12 @@ private fun WorkoutRow(card: WorkoutCard, units: UnitSystem, onClick: () -> Unit
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
-                        Modifier.size(22.dp).clip(CircleShape).background((if (run) PacelyColors.Ember else PacelyColors.Blue).copy(alpha = 0.14f)),
+                        Modifier.size(22.dp).clip(CircleShape).background((if (run) Pacely.colors.data.energy else Pacely.colors.data.distance).copy(alpha = if (Pacely.colors.dark) 0.20f else 0.14f)),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             if (run) Icons.AutoMirrored.Rounded.DirectionsRun else Icons.AutoMirrored.Rounded.DirectionsWalk, null,
-                            tint = if (run) PacelyColors.Ember else PacelyColors.Blue, modifier = Modifier.size(14.dp),
+                            tint = if (run) Pacely.colors.data.energy else Pacely.colors.data.distance, modifier = Modifier.size(14.dp),
                         )
                     }
                     Spacer(Modifier.width(8.dp))

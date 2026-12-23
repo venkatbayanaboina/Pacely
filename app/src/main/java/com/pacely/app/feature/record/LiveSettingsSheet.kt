@@ -12,13 +12,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -31,7 +30,9 @@ import com.pacely.app.core.designsystem.Pacely
 import com.pacely.app.core.designsystem.PacelyColors
 import com.pacely.app.core.designsystem.Radius
 import com.pacely.app.core.designsystem.SegmentedToggle
+import com.pacely.app.core.designsystem.SettingsDivider
 import com.pacely.app.core.designsystem.SettingsRow
+import com.pacely.app.core.designsystem.pacelySwitchColors
 import com.pacely.app.core.designsystem.Spacing
 import com.pacely.app.domain.model.ThemeMode
 import com.pacely.app.domain.model.UnitSystem
@@ -48,6 +49,7 @@ fun LiveSettingsSheet(
     profile: UserProfile,
     onUnits: (UnitSystem) -> Unit,
     onTheme: (ThemeMode) -> Unit,
+    onGlass: (com.pacely.app.domain.model.GlassPrefs) -> Unit = {},
     onKeepScreenOn: (Boolean) -> Unit,
     onOpenAllSettings: () -> Unit,
     onDismiss: () -> Unit,
@@ -92,21 +94,31 @@ fun LiveSettingsSheet(
                 },
                 height = 44.dp,
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(18.dp))
 
-            SettingsRow(
-                Icons.Rounded.LightMode, "Keep screen on", tint = Pacely.colors.warning,
-                trailing = {
-                    Switch(
-                        profile.keepScreenOn, onKeepScreenOn,
-                        colors = SwitchDefaults.colors(checkedTrackColor = PacelyColors.Ember, checkedThumbColor = Color.White),
-                    )
-                },
+            Text("Glass", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(bottom = 10.dp))
+            SegmentedToggle(
+                com.pacely.app.domain.model.GlassStyle.entries, profile.glass.style, { onGlass(profile.glass.copy(style = it)) },
+                label = { com.pacely.app.feature.profile.glassStyleLabel(it) }, height = 44.dp,
             )
-            SettingsRow(
-                Icons.Rounded.Settings, "All settings", tint = PacelyColors.Blue,
-                onClick = { close(onOpenAllSettings) },
-            )
+            Spacer(Modifier.height(20.dp))
+            // Grouped rows, like the settings screen.
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.lg))
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)).padding(vertical = 4.dp),
+            ) {
+                SettingsRow(
+                    Icons.Rounded.Smartphone, "Keep screen on", subtitle = "While this workout records",
+                    tint = PacelyColors.Tile.Amber,
+                    trailing = { Switch(profile.keepScreenOn, onKeepScreenOn, colors = pacelySwitchColors()) },
+                )
+                SettingsDivider()
+                SettingsRow(
+                    Icons.Rounded.Settings, "All settings", subtitle = "Profile, goals, location and more",
+                    tint = PacelyColors.Tile.Slate,
+                    onClick = { close(onOpenAllSettings) },
+                )
+            }
         }
     }
 }

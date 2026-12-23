@@ -51,6 +51,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GpsOff
+import androidx.compose.material.icons.rounded.LocationOff
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Pause
@@ -93,6 +94,10 @@ import com.pacely.app.core.designsystem.StatTile
 import com.pacely.app.core.designsystem.glass
 import com.pacely.app.core.designsystem.bottomNavClearance
 import com.pacely.app.core.permissions.AppPermissions
+import com.pacely.app.core.permissions.LocationSettings
+import com.pacely.app.core.permissions.rememberLocationEnabler
+import com.pacely.app.core.permissions.rememberLocationOn
+import androidx.lifecycle.withResumed
 import com.pacely.app.core.util.Formatters
 import com.pacely.app.domain.model.ActivityType
 import com.pacely.app.domain.model.GpsMode
@@ -141,23 +146,56 @@ private fun PreRun(vm: RecordViewModel) {
     val context = LocalContext.current
     val type by vm.type.collectAsStateWithLifecycle()
     val preview by vm.preview.collectAsStateWithLifecycle()
-    val hasLocation = remember(preview) { AppPermissions.hasLocation(context) }
+    var hasLocation by remember { mutableStateOf(AppPermissions.hasLocation(context)) }
+    val locationOn by rememberLocationOn()
+    val locationOff = hasLocation && !locationOn
+    val enabler = rememberLocationEnabler()
     val profile by vm.profile.collectAsStateWithLifecycle()
     var batteryExempt by remember { mutableStateOf(true) }
-    LifecycleResumeEffect(Unit) {
-        batteryExempt = BatteryOptimization.isExempt(context)
-        onPauseOrDispose { }
+
+    // Each visit to this screen: ask for missing permissions once, then (if phone location is
+    // off) show the system "Turn on location?" dialog once. Start asks again.
+    var askedPermissions by remember { mutableStateOf(false) }
+    var askedLocationOn by remember { mutableStateOf(false) }
+    fun askLocationOn() {
+        if (hasLocation && !LocationSettings.isOn(context) && !askedLocationOn) {
+            askedLocationOn = true
+            enabler.request()
+        }
     }
 
-    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { vm.startPreview() }
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        hasLocation = AppPermissions.hasLocation(context)
+        vm.startPreview()
+        askLocationOn()
+    }
     LifecycleResumeEffect(Unit) {
+        batteryExempt = BatteryOptimization.isExempt(context)
+        hasLocation = AppPermissions.hasLocation(context)
         val needed = buildList {
             if (!AppPermissions.hasLocation(context)) addAll(AppPermissions.location)
             if (!AppPermissions.hasActivity(context)) AppPermissions.activity?.let(::add)
             if (!AppPermissions.hasNotifications(context)) AppPermissions.notifications?.let(::add)
         }
-        if (needed.isNotEmpty()) permLauncher.launch(needed.toTypedArray()) else vm.startPreview()
+        if (needed.isNotEmpty() && !askedPermissions) {
+            askedPermissions = true
+            permLauncher.launch(needed.toTypedArray())
+        } else {
+            vm.startPreview()
+            askLocationOn()
+        }
         onPauseOrDispose { vm.stopPreview() }
+    }
+    // Location switched on (dialog or quick settings): make sure the GPS preview is listening.
+    LaunchedEffect(locationOn) { if (locationOn) vm.startPreview() }
+
+    val start = {
+        if (hasLocation && !LocationSettings.isOn(context)) {
+            // Ask first; start either way (declining = a steps-only workout, e.g. on a treadmill).
+            enabler.request { vm.startCountdown() }
+        } else {
+            vm.startCountdown()
+        }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -181,6 +219,7 @@ private fun PreRun(vm: RecordViewModel) {
                 else -> GpsMode.GOOD
             },
             accuracyM = preview?.accuracyM,
+            locationOff = locationOff,
             modifier = Modifier.statusBarsPadding().padding(16.dp).align(Alignment.TopStart),
         )
         Column(
@@ -191,12 +230,33 @@ private fun PreRun(vm: RecordViewModel) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
         AnimatedVisibility(
-            visible = !batteryExempt && !profile.batteryPromptDismissed,
+            visible = locationOff,
             enter = fadeIn(tween(Motion.STANDARD)) + expandVertically(tween(Motion.STANDARD)),
             exit = fadeOut(tween(Motion.FAST)) + shrinkVertically(tween(Motion.STANDARD)),
         ) {
-            BatteryPromptCard(
-                onAllow = { BatteryOptimization.request(context) },
+            PromptCard(
+                icon = Icons.Rounded.LocationOff,
+                tint = PacelyColors.Tile.Red,
+                title = "Location is off",
+                body = "Turn it on to map your route and measure distance with GPS. Without it, distance comes from your steps.",
+                actionLabel = "Turn on",
+                onAction = { enabler.request() },
+            )
+        }
+        // One prompt at a time: location first.
+        AnimatedVisibility(
+            visible = !locationOff && !batteryExempt && !profile.batteryPromptDismissed,
+            enter = fadeIn(tween(Motion.STANDARD)) + expandVertically(tween(Motion.STANDARD)),
+            exit = fadeOut(tween(Motion.FAST)) + shrinkVertically(tween(Motion.STANDARD)),
+        ) {
+            PromptCard(
+                icon = Icons.Rounded.BatteryChargingFull,
+                tint = PacelyColors.Tile.Amber,
+                title = "Keep workouts running",
+                body = "Some phones stop apps in the background to save battery. Allow Pacely so long runs aren't cut short.",
+                actionLabel = "Allow",
+                onAction = { BatteryOptimization.request(context) },
+                dismissLabel = "Not now",
                 onDismiss = vm::dismissBatteryPrompt,
             )
         }
@@ -214,12 +274,13 @@ private fun PreRun(vm: RecordViewModel) {
             )
             Spacer(Modifier.height(8.dp))
             RoundActionButton(
-                Icons.Rounded.PlayArrow, "Start ${type.name.lowercase()}", vm::startCountdown,
+                Icons.Rounded.PlayArrow, "Start ${type.name.lowercase()}", start,
                 size = 96.dp, pulsing = preview != null,
             )
             Text(
                 when {
-                    !hasLocation -> "Location is off — distance will come from steps"
+                    !hasLocation -> "No location permission — distance will come from steps"
+                    locationOff -> "Location is off — distance will come from steps"
                     preview == null -> "Finding GPS… you can start anyway"
                     else -> "Ready when you are"
                 },
@@ -231,8 +292,18 @@ private fun PreRun(vm: RecordViewModel) {
     }
 }
 
+/** Frosted prompt above the start sheet (tint-only: it sits over the map). */
 @Composable
-private fun BatteryPromptCard(onAllow: () -> Unit, onDismiss: () -> Unit) {
+private fun PromptCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: Color,
+    title: String,
+    body: String,
+    actionLabel: String,
+    onAction: () -> Unit,
+    dismissLabel: String? = null,
+    onDismiss: (() -> Unit)? = null,
+) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -240,19 +311,17 @@ private fun BatteryPromptCard(onAllow: () -> Unit, onDismiss: () -> Unit) {
             .padding(start = 16.dp, top = 14.dp, bottom = 10.dp, end = 8.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        IconTile(Icons.Rounded.BatteryChargingFull, tint = Pacely.colors.warning)
+        IconTile(icon, tint = tint, size = 40.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text("Keep workouts running", style = MaterialTheme.typography.titleSmall)
-            Text(
-                "Some phones stop apps in the background to save battery. Allow Pacely so long runs aren't cut short.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = onAllow) { Text("Allow", fontWeight = FontWeight.SemiBold) }
-                TextButton(onClick = onDismiss) {
-                    Text("Not now", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = onAction) { Text(actionLabel, fontWeight = FontWeight.SemiBold, color = Pacely.colors.accent) }
+                if (dismissLabel != null && onDismiss != null) {
+                    TextButton(onClick = onDismiss) {
+                        Text(dismissLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }
@@ -295,10 +364,30 @@ private fun LiveRun(vm: RecordViewModel, onOpenSettings: () -> Unit) {
     val pager = rememberPagerState { 2 }
     val units = profile.units
     val paused = stats.status == TrackingStatus.PAUSED
+    val context = LocalContext.current
     var stepsNote by remember { mutableStateOf<String?>(null) }
+    var hasLocationPerm by remember { mutableStateOf(AppPermissions.hasLocation(context)) }
     LifecycleResumeEffect(Unit) {
         stepsNote = vm.stepsUnavailableReason()
+        hasLocationPerm = AppPermissions.hasLocation(context)
         onPauseOrDispose { }
+    }
+
+    // Phone location switched off mid-workout: ask once to turn it back on (only while Pacely
+    // is in front and the screen isn't locked), and keep a banner with a "Turn on" button.
+    val locationOn by rememberLocationOn()
+    val locationOff = hasLocationPerm && !locationOn
+    val enabler = rememberLocationEnabler()
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    var promptedOff by remember { mutableStateOf(false) }
+    LaunchedEffect(locationOff) { if (!locationOff) promptedOff = false }
+    LaunchedEffect(locationOff, locked) {
+        if (locationOff && !locked && !promptedOff) {
+            lifecycle.withResumed {
+                promptedOff = true
+                enabler.request()
+            }
+        }
     }
 
     var showSettings by rememberSaveable { mutableStateOf(false) }
@@ -306,12 +395,13 @@ private fun LiveRun(vm: RecordViewModel, onOpenSettings: () -> Unit) {
     KeepScreenOn(profile.keepScreenOn)
     BackHandler(enabled = true) { /* stay on the live screen; Finish ends the workout */ }
 
-    GradientBackground(Modifier.fillMaxSize()) {
+    // Screen may stay on for a whole workout: no drift, so it doesn't redraw for nothing.
+    GradientBackground(Modifier.fillMaxSize(), drift = false) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 StatusChip(stats.activityType, paused)
                 Spacer(Modifier.width(8.dp))
-                GpsPill(stats.gpsMode, stats.gpsAccuracyM)
+                GpsPill(stats.gpsMode, stats.gpsAccuracyM, locationOff = locationOff)
                 Spacer(Modifier.weight(1f))
                 AnimatedVisibility(!locked, enter = fadeIn(), exit = fadeOut()) {
                     Box(
@@ -331,12 +421,34 @@ private fun LiveRun(vm: RecordViewModel, onOpenSettings: () -> Unit) {
                 ) {
                     Icon(
                         if (locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen, null,
-                        tint = if (locked) PacelyColors.Ember else MaterialTheme.colorScheme.onSurface,
+                        tint = if (locked) Pacely.colors.accent else MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
 
-            AnimatedVisibility(stats.gpsMode == GpsMode.STEPS_ONLY && !paused, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            AnimatedVisibility(locationOff, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                val error = MaterialTheme.colorScheme.error
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(Radius.md))
+                        .background(error.copy(alpha = if (Pacely.colors.dark) 0.18f else 0.12f))
+                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.LocationOff, null, tint = error, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Location is off — distance comes from your steps",
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f).padding(vertical = 8.dp),
+                    )
+                    if (!locked) {
+                        TextButton(onClick = { enabler.request() }) {
+                            Text("Turn on", fontWeight = FontWeight.SemiBold, color = Pacely.colors.accent)
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(!locationOff && stats.gpsMode == GpsMode.STEPS_ONLY && !paused, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(Radius.md))
                         .background(Pacely.colors.warning.copy(alpha = 0.16f)).padding(12.dp),
@@ -390,6 +502,7 @@ private fun LiveRun(vm: RecordViewModel, onOpenSettings: () -> Unit) {
             profile = profile,
             onUnits = vm::setUnits,
             onTheme = vm::setThemeMode,
+            onGlass = vm::setGlass,
             onKeepScreenOn = vm::setKeepScreenOn,
             onOpenAllSettings = { showSettings = false; onOpenSettings() },
             onDismiss = { showSettings = false },
@@ -399,7 +512,7 @@ private fun LiveRun(vm: RecordViewModel, onOpenSettings: () -> Unit) {
 
 @Composable
 private fun StatusChip(type: ActivityType, paused: Boolean) {
-    val color = if (paused) Pacely.colors.warning else PacelyColors.Ember
+    val color = if (paused) Pacely.colors.warning else Pacely.colors.accent
     Row(
         Modifier.clip(CircleShape).background(color.copy(alpha = 0.16f)).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -427,7 +540,7 @@ private fun UnlockPill(onUnlock: () -> Unit) {
             .padding(horizontal = 24.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.Lock, null, tint = PacelyColors.Ember)
+        Icon(Icons.Rounded.Lock, null, tint = Pacely.colors.accent)
         Spacer(Modifier.width(10.dp))
         Text("Locked · press and hold to unlock", style = MaterialTheme.typography.labelLarge)
     }
@@ -446,8 +559,9 @@ private fun LiveStatsPage(s: LiveStats, units: UnitSystem, stepsNote: String?) {
         }
         Spacer(Modifier.height(36.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            StatTile("Time", Formatters.duration(s.movingTimeMs), valueStyle = MaterialTheme.typography.displaySmall)
-            StatTile("Pace · min/${Formatters.distanceUnit(units)}", Formatters.pace(s.paceSecPerKm, units), valueStyle = MaterialTheme.typography.displaySmall)
+            StatTile("Time", Formatters.duration(s.movingTimeMs), valueStyle = MaterialTheme.typography.headlineLarge)
+            StatTile("Pace", Formatters.pace(s.paceSecPerKm, units), unit = Formatters.paceUnit(units), valueStyle = MaterialTheme.typography.headlineLarge)
+            StatTile("Speed", Formatters.speed(s.paceSecPerKm, units), unit = Formatters.speedUnit(units), valueStyle = MaterialTheme.typography.headlineLarge)
         }
         Spacer(Modifier.height(28.dp))
         Row(
