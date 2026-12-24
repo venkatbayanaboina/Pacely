@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -51,6 +52,7 @@ fun LiveSettingsSheet(
     onTheme: (ThemeMode) -> Unit,
     onGlass: (com.pacely.app.domain.model.GlassPrefs) -> Unit = {},
     onKeepScreenOn: (Boolean) -> Unit,
+    onAutoPause: (Boolean) -> Unit = {},
     onOpenAllSettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -111,6 +113,12 @@ fun LiveSettingsSheet(
                     Icons.Rounded.Smartphone, "Keep screen on", subtitle = "While this workout records",
                     tint = PacelyColors.Tile.Amber,
                     trailing = { Switch(profile.keepScreenOn, onKeepScreenOn, colors = pacelySwitchColors()) },
+                )
+                SettingsDivider()
+                SettingsRow(
+                    Icons.Rounded.PauseCircle, "Auto-pause", subtitle = "Stop the clock when you stop moving",
+                    tint = PacelyColors.Tile.Teal,
+                    trailing = { Switch(profile.autoPause, onAutoPause, colors = pacelySwitchColors()) },
                 )
                 SettingsDivider()
                 SettingsRow(

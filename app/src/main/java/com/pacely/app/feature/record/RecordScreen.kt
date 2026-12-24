@@ -1,5 +1,11 @@
 package com.pacely.app.feature.record
 
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.ui.draw.alpha
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.runtime.saveable.rememberSaveable
 
 import androidx.compose.material.icons.rounded.Settings
@@ -86,7 +92,6 @@ import com.pacely.app.core.designsystem.Motion
 import com.pacely.app.core.designsystem.Pacely
 import com.pacely.app.core.designsystem.PacelyColors
 import com.pacely.app.core.designsystem.PacelyType
-import com.pacely.app.core.designsystem.PageDots
 import com.pacely.app.core.designsystem.Radius
 import com.pacely.app.core.designsystem.RoundActionButton
 import com.pacely.app.core.designsystem.SegmentedToggle
@@ -399,7 +404,7 @@ private fun LiveRun(vm: RecordViewModel, onOpenSettings: () -> Unit) {
     GradientBackground(Modifier.fillMaxSize(), drift = false) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                StatusChip(stats.activityType, paused)
+                StatusChip(stats.activityType, paused, stats.autoPaused)
                 Spacer(Modifier.width(8.dp))
                 GpsPill(stats.gpsMode, stats.gpsAccuracyM, locationOff = locationOff)
                 Spacer(Modifier.weight(1f))
@@ -460,14 +465,36 @@ private fun LiveRun(vm: RecordViewModel, onOpenSettings: () -> Unit) {
                 }
             }
 
+            AnimatedVisibility(stats.autoPaused && !paused, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(Radius.md))
+                        .background(Pacely.colors.warning.copy(alpha = 0.16f)).padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.PauseCircle, null, tint = Pacely.colors.warning, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Auto-paused — starts again when you move", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+
+            // Swiping only works on the stats page: on the map, every pinch and pan goes to the map
+            // (settledPage, so a swipe in progress isn't cut off halfway).
             HorizontalPager(
                 pager, Modifier.weight(1f),
-                userScrollEnabled = !locked,
+                userScrollEnabled = !locked && pager.settledPage == 0,
                 beyondViewportPageCount = 1, // keep the MapView alive — no re-inflate on swipe
             ) { page ->
                 if (page == 0) LiveStatsPage(stats, units, stepsNote) else LiveMapPage(vm, stats, units)
             }
-            PageDots(2, pager.currentPage, Modifier.align(Alignment.CenterHorizontally).padding(vertical = 10.dp))
+            val scope = rememberCoroutineScope()
+            SegmentedToggle(
+                listOf(0, 1), pager.targetPage,
+                onSelect = { page -> if (!locked) scope.launch { pager.animateScrollToPage(page) } },
+                label = { if (it == 0) "Stats" else "Map" },
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 10.dp).width(200.dp)
+                    .alpha(if (locked) 0.5f else 1f),
+                height = 36.dp,
+            )
 
             // Control dock
             Box(
@@ -504,6 +531,7 @@ private fun LiveRun(vm: RecordViewModel, onOpenSettings: () -> Unit) {
             onTheme = vm::setThemeMode,
             onGlass = vm::setGlass,
             onKeepScreenOn = vm::setKeepScreenOn,
+            onAutoPause = vm::setAutoPause,
             onOpenAllSettings = { showSettings = false; onOpenSettings() },
             onDismiss = { showSettings = false },
         )
@@ -511,8 +539,8 @@ private fun LiveRun(vm: RecordViewModel, onOpenSettings: () -> Unit) {
 }
 
 @Composable
-private fun StatusChip(type: ActivityType, paused: Boolean) {
-    val color = if (paused) Pacely.colors.warning else Pacely.colors.accent
+private fun StatusChip(type: ActivityType, paused: Boolean, autoPaused: Boolean = false) {
+    val color = if (paused || autoPaused) Pacely.colors.warning else Pacely.colors.accent
     Row(
         Modifier.clip(CircleShape).background(color.copy(alpha = 0.16f)).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -520,7 +548,11 @@ private fun StatusChip(type: ActivityType, paused: Boolean) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(color))
         Spacer(Modifier.width(6.dp))
         Text(
-            (if (type == ActivityType.RUN) "RUN" else "WALK") + if (paused) " · PAUSED" else "",
+            (if (type == ActivityType.RUN) "RUN" else "WALK") + when {
+                paused -> " · PAUSED"
+                autoPaused -> " · AUTO-PAUSED"
+                else -> ""
+            },
             style = MaterialTheme.typography.labelSmall, color = color,
         )
     }
@@ -573,6 +605,14 @@ private fun LiveStatsPage(s: LiveStats, units: UnitSystem, stepsNote: String?) {
             StatTile("Cadence", if (stepsNote != null) "—" else "${s.cadenceSpm}", unit = if (stepsNote != null) null else "spm", valueStyle = MaterialTheme.typography.headlineMedium)
             StatTile("Calories", "${s.calories}", unit = "kcal", valueStyle = MaterialTheme.typography.headlineMedium)
         }
+        if (s.elevationGainM >= 1) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "↗ ${Formatters.elevationValue(s.elevationGainM, units)} ${Formatters.elevationUnit(units)} climbed",
+                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
         if (stepsNote != null) {
             Spacer(Modifier.height(10.dp))
             Text(
@@ -599,14 +639,41 @@ private fun LiveMapPage(vm: RecordViewModel, s: LiveStats, units: UnitSystem) {
         Row(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(12.dp)
                 .glass(RoundedCornerShape(Radius.lg), strong = true, elevation = 8.dp)
-                .padding(vertical = 14.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+                .padding(vertical = 14.dp, horizontal = 8.dp)
+                .height(IntrinsicSize.Min),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            StatTile("Distance", Formatters.distanceValue(s.distanceM, units), unit = Formatters.distanceUnit(units))
-            StatTile("Time", Formatters.duration(s.movingTimeMs))
-            StatTile("Pace", Formatters.pace(s.paceSecPerKm, units), unit = Formatters.paceUnit(units))
+            MapStat("Distance", Formatters.distanceValue(s.distanceM, units), Formatters.distanceUnit(units), Modifier.weight(1f))
+            MapStatDivider()
+            MapStat("Time", Formatters.duration(s.movingTimeMs), null, Modifier.weight(1f))
+            MapStatDivider()
+            MapStat("Pace", Formatters.pace(s.paceSecPerKm, units), Formatters.paceUnit(units), Modifier.weight(1f))
         }
     }
+}
+
+/** One stat in the map's bottom bar: the number on its own line, label and unit small below. */
+@Composable
+private fun MapStat(label: String, value: String, unit: String?, modifier: Modifier = Modifier) {
+    Column(
+        modifier.semantics(mergeDescendants = true) { contentDescription = "$label $value ${unit.orEmpty()}" },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            value, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurface, maxLines = 1,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            if (unit != null) "${label.uppercase()} · $unit" else label.uppercase(),
+            style = MaterialTheme.typography.labelSmall, color = Pacely.colors.textTertiary, maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun MapStatDivider() {
+    Box(Modifier.fillMaxHeight(0.7f).width(1.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)))
 }
 
 @Composable

@@ -46,6 +46,8 @@ data class LiveStats(
     val calories: Int = 0,
     val gpsAccuracyM: Float? = null,
     val gpsMode: GpsMode = GpsMode.SEARCHING,
+    val autoPaused: Boolean = false,
+    val elevationGainM: Double = 0.0,
 )
 
 /** Route changes only when a point is accepted; [version] makes change detection O(1). */
@@ -73,9 +75,10 @@ class RecordViewModel @Inject constructor(
     fun setThemeMode(m: com.pacely.app.domain.model.ThemeMode) { viewModelScope.launch { prefs.setThemeMode(m) } }
     fun setGlass(g: com.pacely.app.domain.model.GlassPrefs) { viewModelScope.launch { prefs.setGlass(g) } }
     fun setKeepScreenOn(on: Boolean) { viewModelScope.launch { prefs.setKeepScreenOn(on) } }
+    fun setAutoPause(on: Boolean) { viewModelScope.launch { prefs.setAutoPause(on) } }
 
     val stats: StateFlow<LiveStats> = tracking.state.map {
-        LiveStats(it.status, it.activityType, it.movingTimeMs, it.distanceM, it.steps, it.currentPaceSecPerKm, it.cadenceSpm, it.calories, it.gpsAccuracyM, it.gpsMode)
+        LiveStats(it.status, it.activityType, it.movingTimeMs, it.distanceM, it.steps, it.currentPaceSecPerKm, it.cadenceSpm, it.calories, it.gpsAccuracyM, it.gpsMode, it.autoPaused, it.elevationGainM)
     }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, LiveStats())
 
     val route: StateFlow<RouteSnapshot> = tracking.state

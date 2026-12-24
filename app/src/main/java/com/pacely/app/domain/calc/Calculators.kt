@@ -117,10 +117,9 @@ object StepBaseline {
     fun update(prev: State?, counter: Long, today: String): State {
         if (prev == null) return State(today, counter, counter, 0)
         if (prev.date != today) {
-            // New day: everything after the last reading belongs to today.
-            val steps = (counter - prev.lastCounter).coerceAtLeast(0).toInt()
-            val base = if (counter < prev.lastCounter) 0L else prev.lastCounter
-            return State(today, base, counter, if (counter < prev.lastCounter) counter.toInt() else steps)
+            // New day. The steps since the last reading can't be split by day, so none of them
+            // go to today (see [closingSteps]). Today starts counting from this reading.
+            return State(today, counter, counter, 0)
         }
         if (counter < prev.lastCounter) {
             // Reboot: counter restarted from 0. Keep today's steps, re-base.
@@ -128,5 +127,18 @@ object StepBaseline {
             return State(today, newBase, counter, (counter - newBase).toInt())
         }
         return prev.copy(lastCounter = counter, stepsToday = (counter - prev.baseline).toInt())
+    }
+
+    /**
+     * Final step count for [prev]'s day when the first reading of a later day arrives.
+     * The steps since its last reading went unseen (Android delays background work, often
+     * overnight). They're given to [prev]'s day only when that was yesterday, where they
+     * mostly belong; after a longer gap they can't be placed on any day and are dropped.
+     */
+    fun closingSteps(prev: State, counter: Long, today: String): Int {
+        val yesterday = java.time.LocalDate.parse(today).minusDays(1).toString()
+        if (prev.date != yesterday) return prev.stepsToday
+        val gap = if (counter < prev.lastCounter) counter else counter - prev.lastCounter
+        return prev.stepsToday + gap.toInt().coerceAtLeast(0)
     }
 }

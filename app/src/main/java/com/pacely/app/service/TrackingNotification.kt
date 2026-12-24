@@ -92,10 +92,16 @@ object TrackingNotification {
         val label = if (state.activityType == ActivityType.RUN) "Run" else "Walk"
         val unit = Formatters.distanceUnit(units)
         val distance = "${Formatters.distanceValue(state.distanceM, units)} $unit"
-        val title = if (paused) "$label paused · ${Formatters.duration(state.movingTimeMs)}" else "$label in progress"
+        // Auto-paused: still a running workout (Pause stays the action), but the clock is stopped.
+        val frozen = paused || state.autoPaused
+        val title = when {
+            paused -> "$label paused · ${Formatters.duration(state.movingTimeMs)}"
+            state.autoPaused -> "$label auto-paused · ${Formatters.duration(state.movingTimeMs)}"
+            else -> "$label in progress"
+        }
         val parts = buildList {
             add(distance)
-            if (!paused) add("${Formatters.pace(state.currentPaceSecPerKm, units)} min/$unit")
+            if (!frozen) add("${Formatters.pace(state.currentPaceSecPerKm, units)} min/$unit")
             if (state.steps > 0) add("${Formatters.steps(state.steps)} steps")
         }
 
@@ -104,8 +110,8 @@ object TrackingNotification {
             .setContentTitle(title)
             .setContentText(parts.joinToString(" · "))
             // Live, smoothly ticking timer drawn by the system (no per-second updates needed).
-            .setShowWhen(!paused)
-            .setUsesChronometer(!paused)
+            .setShowWhen(!frozen)
+            .setUsesChronometer(!frozen)
             .setWhen(System.currentTimeMillis() - state.movingTimeMs)
             // Android 16+: promote to a Live Update — shown at the top of the shade, on the
             // lock screen and as a status-bar chip with the distance.

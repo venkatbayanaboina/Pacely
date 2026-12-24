@@ -139,6 +139,7 @@ class HomeViewModel @Inject constructor(
         liveJob = viewModelScope.launch {
             runCatching { steps.liveCounter(maxLatencyUs = 2_000_000).collect { steps.onCounter(it) } }
         }
+        viewModelScope.launch { runCatching { steps.syncHistory() } }
         viewModelScope.launch {
             unfinished.value = if (tracking.state.value.status == TrackingStatus.IDLE) workouts.getUnfinished() else null
         }

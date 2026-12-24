@@ -19,6 +19,10 @@ import com.pacely.app.data.repository.StepRepository
 import com.pacely.app.data.repository.TrackingRepository
 import com.pacely.app.data.repository.WorkoutRepository
 import com.pacely.app.data.sensors.StepSensorSource
+import com.pacely.app.domain.calc.AutoPause
+import com.pacely.app.domain.calc.ElevationTracker
+import com.pacely.app.data.sensors.PressureSource
+import com.pacely.app.domain.calc.StepGate
 import com.pacely.app.domain.calc.CadenceTracker
 import com.pacely.app.domain.calc.CalorieCalculator
 import com.pacely.app.domain.calc.PaceCalculator
@@ -55,6 +59,7 @@ class TrackingService : LifecycleService() {
     @Inject lateinit var workouts: WorkoutRepository
     @Inject lateinit var steps: StepRepository
     @Inject lateinit var stepSensors: StepSensorSource
+    @Inject lateinit var pressure: PressureSource
     @Inject lateinit var location: LocationSource
     @Inject lateinit var prefs: UserPreferencesRepository
 
@@ -78,7 +83,19 @@ class TrackingService : LifecycleService() {
     private var activeSinceElapsed = 0L
     private var stepsTotal = 0
     private var stepBaseline: Long? = null
-    private var stepsAtBaseline = 0
+    /** Drops shakes and impossible cadence before steps count toward the workout. */
+    private var stepGate = StepGate(StepGate.maxCadenceFor(ActivityType.RUN))
+    /** Last time GPS saw real movement; long enough without it (with good GPS) = standing still. */
+    private var lastMovedElapsed = 0L
+    /** Auto-pause: stops the clock when you stand still, restarts it when you move. */
+    private var autoPauseOn = true
+    private var autoPause = AutoPause(12_000)
+    private var autoPausedAtElapsed = 0L
+    private var lastAcceptedFixMs = 0L
+    private var prefsJob: Job? = null
+    /** Climb and descent: barometer when the phone has one, GPS altitude otherwise. */
+    private var elevation = ElevationTracker(5.0)
+    private var latestBaroAltitude: Double? = null
     /** Steps seen by the step *detector* since collection (re)started — instant, per step. */
     private var detectorSteps = 0
     /** Steps from the step *counter* since collection (re)started — authoritative but often batched. */
@@ -148,6 +165,9 @@ class TrackingService : LifecycleService() {
         lock.withLock {
             if (workoutId != -1L) return@withLock
             profile = prefs.current()
+            autoPauseOn = profile.autoPause
+            elevation = ElevationTracker(if (pressure.hasBarometer) 2.0 else 5.0)
+            latestBaroAltitude = null
             splitTracker = SplitTracker(if (profile.units == UnitSystem.IMPERIAL) 1609.344 else 1000.0)
             if (existingId != -1L) restore(existingId) else create(requestedType)
             gpsFilter = GpsFilter(type)
@@ -164,6 +184,23 @@ class TrackingService : LifecycleService() {
             }
         }
         TrackingNotification.cancelInterrupted(this)
+        watchAutoPauseSetting()
+    }
+
+    /** The auto-pause switch can change mid-workout (workout settings sheet). */
+    private fun watchAutoPauseSetting() {
+        prefsJob?.cancel()
+        prefsJob = lifecycleScope.launch {
+            prefs.profile.collect { p ->
+                lock.withLock {
+                    autoPauseOn = p.autoPause
+                    if (!autoPauseOn && autoPause.onMovement(SystemClock.elapsedRealtime())) {
+                        exitAutoPause(SystemClock.elapsedRealtime())
+                        publish(TrackingStatus.ACTIVE)
+                    }
+                }
+            }
+        }
     }
 
     private suspend fun create(t: ActivityType) {
@@ -182,6 +219,7 @@ class TrackingService : LifecycleService() {
         distanceM = w.distanceM
         accumulatedMs = w.movingTimeMs
         stepsTotal = w.steps
+        elevation.restore(w.elevationGainM, w.elevationLossM)
         calories = w.calories.toDouble()
         segments.clear()
         workouts.getTrackPoints(id).groupBy { it.segment }.toSortedMap().values.forEach { pts ->
@@ -201,7 +239,15 @@ class TrackingService : LifecycleService() {
     private fun startCollecting() {
         stopCollecting()
         stepBaseline = null
-        stepsAtBaseline = stepsTotal
+        stepGate = StepGate(StepGate.maxCadenceFor(type))
+        lastMovedElapsed = SystemClock.elapsedRealtime()
+        autoPause = AutoPause(AutoPause.idleMsFor(type, stepSensors.hasStepDetector))
+        autoPause.reset(SystemClock.elapsedRealtime())
+        lastAcceptedFixMs = 0L
+
+        if (pressure.hasBarometer) {
+            collectJobs += lifecycleScope.launch { pressure.altitudes().collect { latestBaroAltitude = it } }
+        }
         detectorSteps = 0
         counterSteps = 0
         rollingSpeed.clear()
@@ -237,6 +283,15 @@ class TrackingService : LifecycleService() {
         when (val r = gpsFilter.process(fix, System.currentTimeMillis())) {
             is GpsFilter.Result.Accepted -> {
                 lastGoodFixElapsed = SystemClock.elapsedRealtime()
+                lastMovedElapsed = lastGoodFixElapsed
+                // Real movement (not GPS drift) keeps the workout going or ends an auto-pause.
+                val dtMs = if (lastAcceptedFixMs > 0) fix.timeMs - lastAcceptedFixMs else 0L
+                lastAcceptedFixMs = fix.timeMs
+                if (dtMs > 0 && r.distanceM / (dtMs / 1000.0) >= AutoPause.MOVING_SPEED_MPS) {
+                    if (autoPause.onMovement(lastGoodFixElapsed)) exitAutoPause(lastGoodFixElapsed - dtMs)
+                }
+                if (autoPause.paused) return // standing still: drift isn't distance
+                if (!pressure.hasBarometer) fix.altitudeM?.let { elevation.add(it) }
                 distanceM += r.distanceM
                 segments.last().add(r.point)
                 routeVersion++
@@ -246,7 +301,7 @@ class TrackingService : LifecycleService() {
                         segment = segment,
                         lat = r.point.lat,
                         lng = r.point.lng,
-                        altitude = fix.altitudeM,
+                        altitude = if (pressure.hasBarometer) elevation.currentM ?: fix.altitudeM else fix.altitudeM,
                         accuracy = fix.accuracyM,
                         speed = fix.speedMps ?: 0f,
                         cumulativeDistanceM = distanceM,
@@ -271,15 +326,22 @@ class TrackingService : LifecycleService() {
      * so the live number follows the detector and the counter corrects it when it lands.
      */
     private fun applySteps() {
-        val newTotal = stepsAtBaseline + maxOf(counterSteps, detectorSteps)
-        val delta = newTotal - stepsTotal
-        if (delta <= 0) return
-        stepsTotal = newTotal
+        val raw = maxOf(counterSteps, detectorSteps)
+        val added = stepGate.onRaw(raw, SystemClock.elapsedRealtime(), standingStill())
+        if (added <= 0) return
+        val now = SystemClock.elapsedRealtime()
+        // Counted steps only come after a few seconds of steady rhythm, so restart the clock from then.
+        if (autoPause.onMovement(now)) exitAutoPause(now - 6_000)
+        stepsTotal += added
         // Sensor fusion: when GPS is weak, distance comes from steps × stride.
-        if (delta > 0 && currentGpsMode() != GpsMode.GOOD) {
-            distanceM += delta * profile.strideFor(type)
+        if (currentGpsMode() != GpsMode.GOOD) {
+            distanceM += added * profile.strideFor(type)
         }
     }
+
+    /** GPS is good and hasn't seen you move for 20 s, so steps now are the phone being shaken. */
+    private fun standingStill(): Boolean =
+        currentGpsMode() == GpsMode.GOOD && SystemClock.elapsedRealtime() - lastMovedElapsed >= 20_000
 
     private fun currentGpsMode(): GpsMode {
         if (!hasLocationPermission) return GpsMode.STEPS_ONLY
@@ -305,6 +367,13 @@ class TrackingService : LifecycleService() {
     }
 
     private suspend fun tick() {
+        val now = SystemClock.elapsedRealtime()
+        if (autoPauseOn) autoPause.onTick(now)?.let { stoppedAt -> enterAutoPause(stoppedAt) }
+        if (autoPause.paused) {
+            publish(TrackingStatus.ACTIVE) // clock frozen; keep the screen and notification current
+            return
+        }
+        latestBaroAltitude?.let { elevation.add(it) }
         val moving = movingTimeMs()
         rollingSpeed.add(moving, distanceM)
         val speed = rollingSpeed.speedMps() ?: 0.0
@@ -313,11 +382,25 @@ class TrackingService : LifecycleService() {
             workouts.replaceSplits(workoutId, splitTracker.all)
         }
         publish(TrackingStatus.ACTIVE)
-        val now = SystemClock.elapsedRealtime()
         if (now - lastSnapshotElapsed > 10_000) {
             lastSnapshotElapsed = now
             snapshot(WorkoutStatus.ACTIVE)
         }
+    }
+
+    /** Freeze the clock at the moment movement stopped (the idle wait doesn't count). */
+    private fun enterAutoPause(stoppedAtElapsed: Long) {
+        if (activeSinceElapsed == 0L) return
+        accumulatedMs += (stoppedAtElapsed - activeSinceElapsed).coerceAtLeast(0)
+        activeSinceElapsed = 0L
+        autoPausedAtElapsed = SystemClock.elapsedRealtime()
+        rollingSpeed.clear()
+    }
+
+    /** Restart the clock from when movement began again (never before the pause itself). */
+    private fun exitAutoPause(movingSinceElapsed: Long) {
+        if (activeSinceElapsed != 0L) return
+        activeSinceElapsed = maxOf(movingSinceElapsed, autoPausedAtElapsed).coerceAtMost(SystemClock.elapsedRealtime())
     }
 
     private fun movingTimeMs(): Long =
@@ -338,7 +421,7 @@ class TrackingService : LifecycleService() {
                 movingTimeMs = movingTimeMs(),
                 distanceM = distanceM,
                 steps = stepsTotal,
-                currentPaceSecPerKm = if (status == TrackingStatus.ACTIVE) pace else null,
+                currentPaceSecPerKm = if (status == TrackingStatus.ACTIVE && !autoPause.paused) pace else null,
                 cadenceSpm = cadence.spm(System.currentTimeMillis()),
                 calories = calories.toInt(),
                 gpsAccuracyM = lastAccuracy,
@@ -347,6 +430,8 @@ class TrackingService : LifecycleService() {
                 routeVersion = routeVersion,
                 lastLocation = segments.lastOrNull { s -> s.isNotEmpty() }?.last(),
                 splits = splitTracker.all,
+                autoPaused = status == TrackingStatus.ACTIVE && autoPause.paused,
+                elevationGainM = elevation.gainM,
             )
         }
         updateNotification(status)
@@ -355,8 +440,9 @@ class TrackingService : LifecycleService() {
     // ------------------------------------------------------ pause/resume/stop
 
     private suspend fun pause() = lock.withLock {
-        if (workoutId == -1L || activeSinceElapsed == 0L) return@withLock
+        if (workoutId == -1L || (activeSinceElapsed == 0L && !autoPause.paused)) return@withLock
         accumulatedMs = movingTimeMs()
+        autoPause.reset(SystemClock.elapsedRealtime())
         activeSinceElapsed = 0L
         stopCollecting()
         tickerJob?.cancel()
@@ -387,6 +473,7 @@ class TrackingService : LifecycleService() {
             snapshot(WorkoutStatus.COMPLETED, final = true)
             workoutId
         }
+        prefsJob?.cancel()
         tracking.reset()
         if (id != -1L) tracking.emitFinished(id)
         workoutId = -1
@@ -409,6 +496,8 @@ class TrackingService : LifecycleService() {
                 bestPaceSecPerKm = splits.minOfOrNull { it.paceSecPerKm },
                 avgCadence = if (moving > 60_000) (stepsTotal / (moving / 60_000.0)).toInt() else null,
                 calories = calories.toInt(),
+                elevationGainM = elevation.gainM,
+                elevationLossM = elevation.lossM,
                 polyline = if (final) {
                     PolylineCodec.encodeSegments(segments.map { PolylineCodec.simplify(it) })
                 } else {
@@ -445,7 +534,7 @@ class TrackingService : LifecycleService() {
         val state = tracking.state.value.copy(status = status)
         // Timer ticks on its own (chronometer); only re-post when something visible changes.
         val pace = state.currentPaceSecPerKm?.let { (it / 5).toInt() }
-        val key = "${status}_${(state.distanceM / 10).toInt()}_${state.steps / 10}_$pace" +
+        val key = "${status}_${state.autoPaused}_${(state.distanceM / 10).toInt()}_${state.steps / 10}_$pace" +
             if (status == TrackingStatus.PAUSED) "_${state.movingTimeMs / 1000}" else ""
         if (key == lastNotifyText) return
         lastNotifyText = key
@@ -459,6 +548,7 @@ class TrackingService : LifecycleService() {
     private fun granted(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
     override fun onDestroy() {
+        prefsJob?.cancel()
         stopCollecting()
         tickerJob?.cancel()
         super.onDestroy()

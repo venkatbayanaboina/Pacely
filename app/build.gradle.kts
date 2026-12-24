@@ -76,6 +76,7 @@ dependencies {
     implementation(libs.datastore.preferences)
     implementation(libs.work.runtime.ktx)
     implementation(libs.play.services.location)
+    implementation(libs.play.services.fitness)
     implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.maplibre.android)
     implementation(libs.haze)

@@ -111,9 +111,31 @@ class StepBaselineTest {
     @Test fun rollsOverAtMidnight() {
         var s = StepBaseline.update(null, 10_000, "2026-12-22")
         s = StepBaseline.update(s, 12_000, "2026-12-22")
+        val prev = s
         s = StepBaseline.update(s, 12_300, "2026-12-23")
         assertEquals("2026-12-23", s.date)
-        assertEquals(300, s.stepsToday)
+        // The 300 unseen steps belong to the evening before, not to the new day.
+        assertEquals(0, s.stepsToday)
+        assertEquals(2_300, StepBaseline.closingSteps(prev, 12_300, "2026-12-23"))
+        s = StepBaseline.update(s, 12_800, "2026-12-23")
+        assertEquals(500, s.stepsToday)
+    }
+
+    @Test fun overnightGapNeverInflatesToday() {
+        // Last reading at 6 pm with 8,000 steps; next one the following noon.
+        var s = StepBaseline.State("2026-12-24", baseline = 100_000, lastCounter = 108_000, stepsToday = 8_000)
+        s = StepBaseline.update(s, 129_466, "2026-12-25")
+        assertEquals(0, s.stepsToday)
+    }
+
+    @Test fun gapOfSeveralDaysIsDropped() {
+        val prev = StepBaseline.State("2026-12-20", baseline = 0, lastCounter = 5_000, stepsToday = 5_000)
+        assertEquals(5_000, StepBaseline.closingSteps(prev, 60_000, "2026-12-25"))
+    }
+
+    @Test fun rebootAcrossMidnightCountsStepsSinceBoot() {
+        val prev = StepBaseline.State("2026-12-24", baseline = 0, lastCounter = 9_000, stepsToday = 9_000)
+        assertEquals(9_400, StepBaseline.closingSteps(prev, 400, "2026-12-25"))
     }
 }
 

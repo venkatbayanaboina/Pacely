@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
+import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -130,6 +131,7 @@ class ProfileViewModel @Inject constructor(
     fun setGlass(g: GlassPrefs) = viewModelScope.launch { prefs.setGlass(g) }
     fun setGoal(g: Int) = viewModelScope.launch { prefs.setGoal(g) }
     fun setKeepScreenOn(on: Boolean) = viewModelScope.launch { prefs.setKeepScreenOn(on) }
+    fun setAutoPause(on: Boolean) = viewModelScope.launch { prefs.setAutoPause(on) }
     fun setStrides(walk: Float?, run: Float?) = viewModelScope.launch { prefs.setStrides(walk, run) }
 }
 
@@ -247,6 +249,12 @@ fun ProfileScreen(onBack: () -> Unit = {}, vm: ProfileViewModel = hiltViewModel(
                 Icons.Rounded.Smartphone, "Keep screen on", subtitle = "While a workout is recording",
                 tint = PacelyColors.Tile.Amber,
                 trailing = { Switch(p.keepScreenOn, { vm.setKeepScreenOn(it) }, colors = pacelySwitchColors()) },
+            )
+            SettingsDivider()
+            SettingsRow(
+                Icons.Rounded.PauseCircle, "Auto-pause", subtitle = "Stop the clock when you stop moving",
+                tint = PacelyColors.Tile.Teal,
+                trailing = { Switch(p.autoPause, { vm.setAutoPause(it) }, colors = pacelySwitchColors()) },
             )
             SettingsDivider()
             val locationGood = hasLocation && locationOn

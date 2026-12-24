@@ -72,6 +72,9 @@ data class TrackingState(
     val routeVersion: Int = 0,
     val lastLocation: GeoPoint? = null,
     val splits: List<Split> = emptyList(),
+    /** Active, but stopped by auto-pause (no movement); the timer isn't running. */
+    val autoPaused: Boolean = false,
+    val elevationGainM: Double = 0.0,
 )
 
 data class UserProfile(
@@ -87,6 +90,8 @@ data class UserProfile(
     /** false = strides derived from height automatically. */
     val strideCustom: Boolean = false,
     val keepScreenOn: Boolean = false,
+    /** Pause the workout by itself when you stop moving, resume when you move again. */
+    val autoPause: Boolean = true,
     val batteryPromptDismissed: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val glass: GlassPrefs = GlassPrefs(),

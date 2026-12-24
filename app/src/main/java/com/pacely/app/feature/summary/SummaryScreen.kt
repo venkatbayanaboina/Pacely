@@ -8,6 +8,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Fullscreen
+import com.pacely.app.domain.calc.ElevationAnalysis
+import com.pacely.app.domain.calc.ElevationPoint
+import com.pacely.app.domain.calc.ElevationProfile
 import com.pacely.app.domain.calc.SpeedAnalysis
 import com.pacely.app.domain.calc.SpeedPoint
 import com.pacely.app.domain.calc.SpeedStats
@@ -129,6 +132,12 @@ class SummaryViewModel @Inject constructor(
         emit(SpeedAnalysis.analyze(pts, w.type, w.distanceM, w.movingTimeMs))
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    /** Elevation chart from the track points' altitude (barometer when the phone had one). */
+    val elevation: StateFlow<ElevationProfile?> = flow {
+        val pts = repo.getTrackPoints(id).mapNotNull { p -> p.altitude?.let { ElevationPoint(p.cumulativeDistanceM, it) } }
+        emit(ElevationAnalysis.build(pts))
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     var saving by mutableStateOf(false); private set
 
     fun save(title: String, notes: String, done: () -> Unit) {
@@ -151,6 +160,7 @@ fun SummaryScreen(onDone: () -> Unit, vm: SummaryViewModel = hiltViewModel()) {
     val profile by vm.profile.collectAsStateWithLifecycle()
     val segments by vm.route.collectAsStateWithLifecycle()
     val speed by vm.speed.collectAsStateWithLifecycle()
+    val elevation by vm.elevation.collectAsStateWithLifecycle()
     var fullMap by rememberSaveable { mutableStateOf(false) }
     val workout = w ?: return
     val units = profile.units
@@ -245,7 +255,7 @@ fun SummaryScreen(onDone: () -> Unit, vm: SummaryViewModel = hiltViewModel()) {
                             workout.steps.takeIf { it > 0 && workout.distanceM > 0 }?.let {
                                 Triple("Stride", String.format(Locale.getDefault(), "%.2f", workout.distanceM / it), "m")
                             },
-                            workout.elevationGainM.takeIf { it >= 1 }?.let { Triple("Elev. gain", "${it.toInt()}", "m") },
+                            workout.elevationGainM.takeIf { it >= 1 }?.let { Triple("Climb", Formatters.elevationValue(it, units), Formatters.elevationUnit(units)) },
                         ),
                     )
                 }
@@ -253,6 +263,15 @@ fun SummaryScreen(onDone: () -> Unit, vm: SummaryViewModel = hiltViewModel()) {
                 speed?.let { st ->
                     SectionLabel("Speed")
                     GlassCard { SpeedSection(st, units) }
+                }
+
+                // Saved totals (recorded live) win; older workouts fall back to the track's altitude.
+                val recorded = workout.elevationGainM >= 1 || workout.elevationLossM >= 1
+                val climb = if (recorded) workout.elevationGainM else elevation?.gainM ?: 0.0
+                val descent = if (recorded) workout.elevationLossM else elevation?.lossM ?: 0.0
+                if (elevation != null || recorded) {
+                    SectionLabel("Elevation")
+                    GlassCard { ElevationSection(elevation, climb, descent, units) }
                 }
 
                 if (splits.isNotEmpty()) {

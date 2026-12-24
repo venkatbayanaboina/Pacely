@@ -89,6 +89,9 @@ interface DailyStepsDao {
     @Query("SELECT * FROM daily_steps WHERE date = :date")
     fun observeDay(date: String): Flow<DailyStepsEntity?>
 
+    @Query("SELECT * FROM daily_steps WHERE date = :date")
+    suspend fun getDay(date: String): DailyStepsEntity?
+
     @Query("SELECT * FROM daily_steps WHERE date BETWEEN :from AND :to ORDER BY date")
     fun observeRange(from: String, to: String): Flow<List<DailyStepsEntity>>
 }

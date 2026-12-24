@@ -3,6 +3,7 @@ package com.pacely.app.data.repository
 import com.pacely.app.data.db.DailyStepsDao
 import com.pacely.app.data.db.DailyStepsEntity
 import com.pacely.app.data.prefs.UserPreferencesRepository
+import com.pacely.app.data.sensors.StepHistorySource
 import com.pacely.app.data.sensors.StepSensorSource
 import com.pacely.app.domain.calc.StepBaseline
 import kotlinx.coroutines.flow.Flow
@@ -20,8 +21,12 @@ class StepRepository @Inject constructor(
     private val sensors: StepSensorSource,
     private val dao: DailyStepsDao,
     private val prefs: UserPreferencesRepository,
+    private val history: StepHistorySource,
 ) {
     private val mutex = Mutex()
+    private var subscribed = false
+    /** Today's total from the phone's step history, so live sensor updates never write less. */
+    private var historyToday: Pair<String, Int>? = null
 
     val hasStepSensor get() = sensors.hasStepCounter
 
@@ -42,15 +47,48 @@ class StepRepository @Inject constructor(
         val next = StepBaseline.update(prev, counter, today)
         prefs.saveStepState(next)
 
-        // Day rolled over → close yesterday's row with its final count.
+        // Day rolled over → close the earlier day's row; unseen steps never land on today.
         if (prev != null && prev.date != today) {
-            writeDay(prev.date, prev.stepsToday)
+            writeDay(prev.date, StepBaseline.closingSteps(prev, counter, today))
         }
-        writeDay(today, next.stepsToday)
+        writeDay(today, maxOf(next.stepsToday, historyToday?.takeIf { it.first == today }?.second ?: 0))
+    }
+
+    /**
+     * Correct the last week's totals from the phone's own step history (Recording API), which
+     * keeps counting while Pacely is closed. Days after the subscription started are complete
+     * and replace our numbers; the first, partial day and today only ever go up.
+     */
+    suspend fun syncHistory() = mutex.withLock {
+        if (!history.isSupported()) return@withLock
+        if (!subscribed) {
+            if (!history.subscribe()) return@withLock
+            subscribed = true
+        }
+        val today = LocalDate.now()
+        val since = prefs.stepHistorySince()?.let(LocalDate::parse)
+            ?: today.also { prefs.setStepHistorySince(it.toString()) }
+        val days = history.dailySteps(7) ?: return@withLock
+        // History with no steps at all means recording isn't working here: never let it lower our counts.
+        val trusted = days.values.any { it > 0 }
+        days.forEach { (day, steps) ->
+            if (day < since) return@forEach
+            val key = day.toString()
+            val current = dao.getDay(key)?.steps ?: 0
+            when {
+                day == today -> {
+                    historyToday = key to steps
+                    if (steps > current) writeDay(key, steps)
+                }
+                day == since -> if (steps > current) writeDay(key, steps)
+                steps > current || (trusted && steps != current) -> writeDay(key, steps)
+            }
+        }
     }
 
     /** One-shot read used by the periodic worker. */
     suspend fun syncOnce() {
+        syncHistory()
         val value = withTimeoutOrNull(5_000) { sensors.stepCounter(maxLatencyUs = 0).first() } ?: return
         onCounter(value)
     }

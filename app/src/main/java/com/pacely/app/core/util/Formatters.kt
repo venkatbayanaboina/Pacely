@@ -21,6 +21,12 @@ object Formatters {
 
     fun distanceUnit(units: UnitSystem) = if (units == UnitSystem.IMPERIAL) "mi" else "km"
 
+    /** Climb or height difference: whole metres, or feet in imperial. */
+    fun elevationValue(meters: Double, units: UnitSystem): String =
+        (if (units == UnitSystem.IMPERIAL) meters * 3.28084 else meters).roundToInt().toString()
+
+    fun elevationUnit(units: UnitSystem) = if (units == UnitSystem.IMPERIAL) "ft" else "m"
+
     /** "28:40" or "1:04:12". */
     fun duration(ms: Long): String {
         val total = (ms / 1000).coerceAtLeast(0)

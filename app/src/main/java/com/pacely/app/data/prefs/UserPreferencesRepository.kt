@@ -37,6 +37,7 @@ class UserPreferencesRepository @Inject constructor(
         val STRIDE_WALK = floatPreferencesKey("stride_walk_m")
         val STRIDE_RUN = floatPreferencesKey("stride_run_m")
         val SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        val AUTO_PAUSE = booleanPreferencesKey("auto_pause")
         val BATTERY_PROMPT = booleanPreferencesKey("battery_prompt_dismissed")
         val THEME = stringPreferencesKey("theme_mode")
         val GLASS_STYLE = stringPreferencesKey("glass_style")
@@ -49,6 +50,7 @@ class UserPreferencesRepository @Inject constructor(
         val STEP_BASE = longPreferencesKey("step_baseline")
         val STEP_LAST = longPreferencesKey("last_counter_value")
         val STEP_TODAY = intPreferencesKey("steps_today")
+        val STEP_HISTORY_SINCE = stringPreferencesKey("step_history_since")
     }
 
     val profile: Flow<UserProfile> = dataStore.data.map { p ->
@@ -65,6 +67,7 @@ class UserPreferencesRepository @Inject constructor(
             strideRunM = p[K.STRIDE_RUN] ?: UserProfile.defaultStrideRun(height),
             strideCustom = p[K.STRIDE_WALK] != null,
             keepScreenOn = p[K.SCREEN_ON] ?: false,
+            autoPause = p[K.AUTO_PAUSE] ?: true,
             batteryPromptDismissed = p[K.BATTERY_PROMPT] ?: false,
             themeMode = p[K.THEME]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
             glass = GlassPrefs(
@@ -112,6 +115,7 @@ class UserPreferencesRepository @Inject constructor(
     suspend fun setUnits(units: UnitSystem) = dataStore.edit { it[K.UNITS] = units.name }
     suspend fun setGoal(goal: Int) = dataStore.edit { it[K.GOAL] = goal }
     suspend fun setKeepScreenOn(on: Boolean) = dataStore.edit { it[K.SCREEN_ON] = on }
+    suspend fun setAutoPause(on: Boolean) = dataStore.edit { it[K.AUTO_PAUSE] = on }
     suspend fun setGlass(g: GlassPrefs) = dataStore.edit {
         it[K.GLASS_STYLE] = g.style.name
         it[K.GLASS_ALPHA] = g.transparency.coerceIn(0f, 1f)
@@ -133,6 +137,11 @@ class UserPreferencesRepository @Inject constructor(
         val date = p[K.STEP_DATE] ?: return null
         return StepBaseline.State(date, p[K.STEP_BASE] ?: 0, p[K.STEP_LAST] ?: 0, p[K.STEP_TODAY] ?: 0)
     }
+
+    /** Day the Recording API subscription started (its first, partial day), or null. */
+    suspend fun stepHistorySince(): String? = dataStore.data.first()[K.STEP_HISTORY_SINCE]
+
+    suspend fun setStepHistorySince(date: String) = dataStore.edit { it[K.STEP_HISTORY_SINCE] = date }
 
     suspend fun saveStepState(s: StepBaseline.State) = dataStore.edit {
         it[K.STEP_DATE] = s.date
