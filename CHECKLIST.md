@@ -8,7 +8,7 @@ Work top to bottom. Tick `[x]` when done. Design references live in [docs/](docs
 - [x] 0.1 Gradle project: Kotlin, Compose, version catalog, minSdk 26 / target 36
 - [x] 0.2 Dependencies: Hilt, Room (KSP), DataStore, Navigation, Lifecycle, Play Services Location, MapLibre
 - [x] 0.3 Package structure per [01-architecture](docs/01-architecture.md)
-- [ ] 0.4 `.gitignore`, `git init`, README — files + repo created; **first commit not made yet**
+- [x] 0.4 `.gitignore`, `git init`, README — repo on GitHub (venkatbayanaboina/Pacely), release v0.1.0
 - [x] 0.5 Project builds (`./gradlew assembleDebug`)
 
 ## Phase 1 — MVP
@@ -83,8 +83,8 @@ Work top to bottom. Tick `[x]` when done. Design references live in [docs/](docs
 - [ ] 1.44 UI upgrade leftovers (docs/08 §6): shared `PacelyTopBar` with blurred status strip (2.6); real-device performance check with card blur on a low-end Android 12 phone (2.7)
 
 ## Phase 2 — v1.0 (launch)
-- [ ] 2.1 Auto-pause
-- [ ] 2.2 Barometer elevation + splits elevation
+- [x] 2.1 Auto-pause (see 1.49)
+- [ ] 2.2 Barometer elevation + splits elevation — elevation done (1.49); per-split elevation still to do
 - [ ] 2.3 Pace-coloured route (lineGradient)
 - [ ] 2.4 Stats screen (week/month/year charts, PRs)
 - [ ] 2.5 Health Connect write (steps, sessions, route) + read heart rate
